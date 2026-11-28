@@ -178,6 +178,8 @@ class AgentEngine:
         logger.info("[%s] Starting run for incident: %s", state.run_id, incident_summary[:100])
 
         conversation: list[Message] = []
+        consecutive_llm_errors = 0
+        max_consecutive_llm_errors = 2
 
         # Phase progression
         phases = [
@@ -229,11 +231,17 @@ class AgentEngine:
             try:
                 response = await self.llm.chat(conversation)
                 self.cost.record(response.model, response.input_tokens, response.output_tokens)
+                consecutive_llm_errors = 0
             except Exception as exc:
-                logger.error("[%s] LLM call failed: %s", state.run_id, exc)
-                state.add_event("llm_error", {"error": str(exc)})
-                # Retry once with backoff
-                await self._backoff(state.total_steps)
+                consecutive_llm_errors += 1
+                logger.error("[%s] LLM call failed (%d/%d): %s", state.run_id, consecutive_llm_errors, max_consecutive_llm_errors, exc)
+                state.add_event("llm_error", {"error": str(exc), "attempt": consecutive_llm_errors})
+                if consecutive_llm_errors >= max_consecutive_llm_errors:
+                    state.stop_reason = StopReason.ESCALATED
+                    state.report = f"LLM unreachable after {consecutive_llm_errors} attempts: {exc}"
+                    state.add_event("stop", {"reason": "ESCALATED", "error": state.report})
+                    break
+                await self._backoff(consecutive_llm_errors - 1)
                 state.total_steps += 1
                 continue
 
