@@ -18,6 +18,7 @@ services:
       - ./traces:/app/traces
       - ./cassettes:/app/cassettes
       - ./models.yaml:/app/models.yaml
+      - ./.env:/app/.env
       # Docker socket for sandbox container management
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped

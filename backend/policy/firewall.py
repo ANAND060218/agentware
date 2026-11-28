@@ -255,7 +255,7 @@ class PolicyFirewall:
 
     def _eval_write(self, tool: str, args: dict[str, Any]) -> PolicyEvaluation:
         if tool == "create_branch":
-            branch = args.get("branch_name", "")
+            branch = args.get("branch_name") or args.get("branch") or args.get("name", "")
             if not branch.startswith("aegis-fix/") or branch in {"main", "master"}:
                 return PolicyEvaluation(
                     PolicyTier.DESTRUCTIVE,

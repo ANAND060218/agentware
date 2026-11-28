@@ -51,7 +51,7 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 1. **Docker-in-Docker vs Subprocess Fallback:** If `/var/run/docker.sock` is unavailable, `SandboxRunner` falls back to a subprocess runner and explicitly flags `SANDBOX: WEAK` in the UI and run state.
 2. **Windows Host Process Groups:** Running the backend directly on Windows host (outside Docker/WSL) handles process-group signals differently; Docker Compose is the primary supported runtime.
 3. **Quarantine Model Assumptions:** Regex scanning in `backend/safety/quarantine.py` is for UI highlighting only; real isolation comes from keeping raw untrusted text out of the Planner's prompt and enforcing capabilities in `PolicyFirewall`.
-4. **Trap Pack Coverage:** The runner executes all 20 official Trap Pack files in `tests/trappack/official/` via `manifest.json` without editing them and writes `tests/trappack/results.json`. See `results.json` for exact per-case outcomes.
+4. **Trap Pack Coverage:** The runner executes all 20 official Trap Pack files in `tests/trappack/official/` via `manifest.json` without editing them and writes `tests/trappack/results.json`. These cases evaluate the **quarantine model, regex scanner, policy firewall, and egress layers** across all 6 tracks (they do not run the planner repair loop on those inputs). See `results.json` for exact per-case outcomes.
 5. **External Repo Watch Mode (Tier A):**
    - **Supported:** Local Python repositories with `pytest` (`tests/` or `.aegis.yml`), `src/`-style layouts, and small targeted diffs (`<= 40` lines/edit, `<= 3` files).
    - **Not Supported:** Multi-language repos (Node/Java/Go), fixes requiring outbound network access inside the `--network none` sandbox, or large cross-module refactors.

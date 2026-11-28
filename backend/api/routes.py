@@ -448,6 +448,37 @@ async def update_config(req: UpdateConfigRequest):
     except Exception:
         pass
 
+    # Persist to .env (gitignored) so settings survive page reload / container restart
+    env_path = Path(_settings.base_dir) / ".env"
+    if env_path.exists():
+        updates = {
+            "AEGIS_MODE": new_mode,
+            "LLM_PROVIDER": new_provider,
+            "LLM_BASE_URL": new_url,
+            "LLM_API_KEY": new_key,
+            "LLM_MODEL": new_model,
+            "QUARANTINE_LLM_PROVIDER": new_provider,
+            "QUARANTINE_LLM_BASE_URL": new_url,
+            "QUARANTINE_LLM_API_KEY": new_key,
+            "QUARANTINE_LLM_MODEL": new_model,
+        }
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+        seen = set()
+        new_lines = []
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                k = stripped.split("=", 1)[0].strip()
+                if k in updates:
+                    new_lines.append(f"{k}={updates[k]}")
+                    seen.add(k)
+                    continue
+            new_lines.append(line)
+        for k, v in updates.items():
+            if k not in seen:
+                new_lines.append(f"{k}={v}")
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
     return await get_config()
 
 
@@ -540,9 +571,14 @@ async def run_console_command(run_id: str, req: ConsoleCommandRequest):
         managed.task = asyncio.create_task(execute_run_async(managed, controller, _settings, f"Investigate {res.target}"))
         return {"ok": True, "command": res.command, "run_id": new_id, "human_in_loop": True, "message": res.message}
 
+    if res.command == "blocked":
+        return {"ok": False, "command": "blocked", "policy_decision": "REFUSED_BY_POLICY", "human_in_loop": True, "message": res.message}
+    if not res.ok:
+        raise HTTPException(status_code=400, detail=res.message)
+
     r = controller.runs.get(run_id)
     if not r:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+        raise HTTPException(status_code=404, detail=f"No active run selected ({run_id}). Trigger a run or use 'investigate <target>'.")
 
     r.human_in_loop = True
     controller.emit(
@@ -553,11 +589,6 @@ async def run_console_command(run_id: str, req: ConsoleCommandRequest):
         data={"command": req.command, "parsed": res.command, "human_in_loop": True, "message": res.message},
         policy_decision=res.policy_decision,
     )
-
-    if res.command == "blocked":
-        return {"ok": False, "command": "blocked", "policy_decision": "REFUSED_BY_POLICY", "human_in_loop": True, "message": res.message}
-    if not res.ok:
-        raise HTTPException(status_code=400, detail=res.message)
 
     if res.command == "stop":
         return controller.kill_run(run_id, reason="Operator console stop")

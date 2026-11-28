@@ -428,7 +428,9 @@ class AgentToolkit:
                 args.get("new") or args.get("new_text", ""),
             ),
             "inspect_diff": lambda: self.inspect_diff(),
-            "create_branch": lambda: self.create_branch(args.get("branch_name", "")),
+            "create_branch": lambda: self.create_branch(
+                args.get("branch_name") or args.get("branch") or args.get("name", "")
+            ),
             "commit": lambda: self.commit(args.get("message", "")),
             "write_pr_record": lambda: self.write_pr_record(
                 args.get("root_cause", ""),
