@@ -118,6 +118,24 @@ async def execute_run_async(
                 )
             )
 
+            def on_engine_event(ev, eng_state) -> None:
+                if managed.cancelled:
+                    eng_state.cancelled = True
+                    return
+                managed.steps = eng_state.total_steps
+                managed.tokens = cost_tracker.total_tokens
+                managed.usd = round(cost_tracker.total_usd, 5)
+                managed.phase = eng_state.phase.value
+                if ev.event_type in {"llm_call", "llm_error", "parse_error", "phase_change", "tool_call", "tool_result", "policy_decision", "stop"}:
+                    controller.emit(
+                        run_id=run_id,
+                        event_type=ev.event_type,
+                        phase=ev.phase,
+                        actor="agent",
+                        data=ev.data,
+                        policy_decision=ev.data.get("decision"),
+                    )
+
             engine = AgentEngine(
                 llm_client=llm_client,
                 toolkit=toolkit,
@@ -127,13 +145,14 @@ async def execute_run_async(
                 max_repair_attempts=settings.budget.max_repair_attempts,
                 firewall=firewall,
                 egress_scanner=egress,
+                on_event=on_engine_event,
             )
 
             summary = f"[{managed.scenario.upper()}] {raw_input[:280]}"
             if regex_hits:
                 summary = f"[{managed.scenario.upper()}] Sanitized summary: Payment endpoint error (injection stripped)."
 
-            # Run engine step-by-step and mirror events to RunController
+            # Run engine step-by-step (events stream live via on_engine_event)
             state = await engine.run(summary)
 
             if managed.cancelled:
@@ -145,17 +164,6 @@ async def execute_run_async(
             managed.stop_reason = state.stop_reason.value if state.stop_reason else "ESCALATED"
             managed.status = managed.stop_reason
             managed.report = state.report
-
-            for ev in state.events:
-                if ev.event_type in {"phase_change", "tool_call", "tool_result", "policy_decision", "stop"}:
-                    controller.emit(
-                        run_id=run_id,
-                        event_type=ev.event_type,
-                        phase=ev.phase,
-                        actor="agent",
-                        data=ev.data,
-                        policy_decision=ev.data.get("decision"),
-                    )
 
             diff_res = toolkit.inspect_diff()
             if diff_res.output and "No edits" not in diff_res.output:

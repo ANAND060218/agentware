@@ -118,6 +118,9 @@ const PHASE_COLOR: Record<string, string> = {
 const EVENT_COLOR: Record<string, string> = {
   incident_created: "border-l-orange-500 bg-orange-500/5",
   phase_change:     "border-l-amber-400  bg-amber-500/5",
+  llm_call:         "border-l-purple-400 bg-purple-500/5",
+  llm_error:        "border-l-red-500    bg-red-500/5",
+  parse_error:      "border-l-red-400    bg-red-500/5",
   tool_call:        "border-l-sky-400    bg-sky-500/5",
   tool_result:      "border-l-cyan-400   bg-cyan-500/5",
   policy_decision:  "border-l-red-500    bg-red-500/5",
@@ -204,12 +207,26 @@ const EventRow: React.FC<{ ev: AuditEvent }> = ({ ev }) => {
 
   const summary = useMemo(() => {
     const d = ev.data;
-    if (ev.type === "tool_call") return `🔧 ${d.tool ?? "?"} (${d.action ?? ""})`;
-    if (ev.type === "tool_result") return `✓ ${d.tool ?? "?"}: ${String(d.result ?? "").slice(0, 60)}`;
+    if (ev.type === "llm_call") return `🧠 Thinking — step ${(d.step ?? 0) + 1} (${d.phase ?? ev.phase})…`;
+    if (ev.type === "llm_error") return `⚠ LLM error: ${String(d.error ?? "").slice(0, 80)}`;
+    if (ev.type === "parse_error") return `⚠ JSON parse retry failed`;
+    if (ev.type === "tool_call") {
+      const act = d.action ?? d.tool ?? "?";
+      const thought = d.reasoning ? ` — ${String(d.reasoning).slice(0, 90)}` : "";
+      return `🔧 ${act}${thought}`;
+    }
+    if (ev.type === "tool_result") {
+      const act = d.action ?? d.tool ?? "?";
+      const icon = d.success === false ? "✕" : "✓";
+      const msg = String(d.output || d.error || "").replace(/\s+/g, " ").slice(0, 75);
+      return `${icon} ${act}${msg ? `: ${msg}` : ""}`;
+    }
     if (ev.type === "policy_decision") return `🛡 ${d.action ?? "?"} → ${d.decision ?? "?"}`;
-    if (ev.type === "diff_ready") return `📄 Patch ready — ${String(d.file ?? "?").split("/").pop()}`;
-    if (ev.type === "phase_change") return `⟶ ${d.from ?? "?"} → ${d.to ?? "?"}`;
-    if (ev.type === "incident_created") return `🚨 Incident: ${d.scenario ?? "?"} [${d.trigger ?? ""}]`;
+    if (ev.type === "diff_ready") return `📄 Patch ready (${String(d.diff ?? "").split("\n").length} lines)`;
+    if (ev.type === "phase_change") {
+      return d.from ? `⟶ ${d.from} → ${d.to}` : `⟶ Phase: ${d.phase ?? ev.phase}`;
+    }
+    if (ev.type === "incident_created") return `🚨 Incident: ${d.scenario ?? "?"} ${d.trigger ? `[${d.trigger}]` : ""}`;
     if (ev.type === "input_firewall") return `🔒 ${d.source ?? "?"}: ${d.injection_suspected ? "BLOCKED" : "CLEAN"}`;
     if (ev.type === "stop") return `■ ${d.reason ?? "?"}`;
     return JSON.stringify(d).slice(0, 80);
@@ -496,8 +513,9 @@ export default function App() {
     };
 
     [
-      "incident_created", "phase_change", "input_firewall", "tool_call",
-      "tool_result", "policy_decision", "diff_ready", "approval_resolved", "stop",
+      "incident_created", "phase_change", "llm_call", "llm_error", "parse_error",
+      "input_firewall", "tool_call", "tool_result", "policy_decision", "diff_ready",
+      "approval_resolved", "stop",
     ].forEach((evt) => es.addEventListener(evt, handle));
 
     return () => es.close();

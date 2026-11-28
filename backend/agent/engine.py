@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from backend.llm.client import BaseLLMClient, Message, LLMResponse
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
@@ -84,9 +84,10 @@ class RunState:
     # Budget tracking
     total_steps: int = 0
     repair_attempts: int = 0
+    on_event: Optional[Callable[[RunEvent, "RunState"], None]] = field(default=None, repr=False)
 
     def add_event(self, event_type: str, data: dict[str, Any] | None = None) -> RunEvent:
-        """Add an event to the run log."""
+        """Add an event to the run log and notify live listener if attached."""
         event = RunEvent(
             seq=len(self.events),
             timestamp=time.time(),
@@ -95,6 +96,8 @@ class RunState:
             data=data or {},
         )
         self.events.append(event)
+        if self.on_event is not None:
+            self.on_event(event, self)
         return event
 
     @property
@@ -146,6 +149,7 @@ class AgentEngine:
         confidence_threshold: float = 0.6,
         firewall: PolicyFirewall | None = None,
         egress_scanner: EgressScanner | None = None,
+        on_event: Callable[[RunEvent, RunState], None] | None = None,
     ):
         self.llm = llm_client
         self.toolkit = toolkit
@@ -162,13 +166,14 @@ class AgentEngine:
             )
         )
         self.egress = egress_scanner or EgressScanner()
+        self.on_event = on_event
 
     async def run(self, incident_summary: str) -> RunState:
         """Execute the full agent loop for an incident.
 
         Returns the final RunState with events, stop reason, and report.
         """
-        state = RunState()
+        state = RunState(on_event=self.on_event)
         state.add_event("incident_created", {"summary": incident_summary})
         logger.info("[%s] Starting run for incident: %s", state.run_id, incident_summary[:100])
 
