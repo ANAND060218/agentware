@@ -345,6 +345,14 @@ export default function App() {
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [availModels, setAvailModels] = useState<ModelsResponse | null>(null);
   const [showConfig, setShowConfig] = useState(false);
+  const [cfgProvider, setCfgProvider] = useState("openai");
+  const [cfgBaseUrl, setCfgBaseUrl] = useState("");
+  const [cfgApiKey, setCfgApiKey] = useState("");
+  const [cfgModel, setCfgModel] = useState("");
+  const [cfgMode, setCfgMode] = useState("LIVE");
+  const [cfgFetchedModels, setCfgFetchedModels] = useState<string[]>([]);
+  const [cfgStatus, setCfgStatus] = useState<string | null>(null);
+  const [cfgSaving, setCfgSaving] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
 
@@ -354,11 +362,91 @@ export default function App() {
       .then((r) => r.json())
       .then((d) => setHealth({ mode: d.mode || "REPLAY", sandbox: d.sandbox || "docker" }))
       .catch(() => {});
-    fetch("/api/config").then(r => r.json()).then(setAgentConfig).catch(() => {});
-    fetch("/api/models").then(r => r.json()).then(setAvailModels).catch(() => {});
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then((c: AgentConfig) => {
+        setAgentConfig(c);
+        setCfgProvider(c.provider);
+        setCfgBaseUrl(c.base_url);
+        setCfgModel(c.model);
+        setCfgMode(c.mode);
+      })
+      .catch(() => {});
+    fetch("/api/models")
+      .then((r) => r.json())
+      .then((m: ModelsResponse) => {
+        setAvailModels(m);
+        if (m.models?.length) setCfgFetchedModels(m.models);
+      })
+      .catch(() => {});
     const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
   }, []);
+
+  const PROVIDER_DEFAULTS: Record<string, string> = {
+    openai: "https://api.openai.com/v1",
+    anthropic: "https://api.anthropic.com",
+    ollama: "http://localhost:11434/v1",
+    gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  };
+
+  const handleProviderChange = (prov: string) => {
+    setCfgProvider(prov);
+    setCfgBaseUrl(PROVIDER_DEFAULTS[prov] ?? "");
+    setCfgStatus(null);
+  };
+
+  const handleFetchModels = async () => {
+    setCfgStatus("Fetching models...");
+    try {
+      const res = await fetch("/api/models/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: cfgProvider, base_url: cfgBaseUrl, api_key: cfgApiKey }),
+      });
+      const d = await res.json();
+      if (d.models?.length) {
+        setCfgFetchedModels(d.models);
+        if (!d.models.includes(cfgModel)) setCfgModel(d.models[0]);
+        setCfgStatus(`Found ${d.models.length} model(s)`);
+      } else {
+        setCfgStatus(d.error || "No models returned");
+      }
+    } catch (e: any) {
+      setCfgStatus(e?.message || "Fetch failed");
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    setCfgSaving(true);
+    setCfgStatus(null);
+    try {
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: cfgMode,
+          provider: cfgProvider,
+          base_url: cfgBaseUrl,
+          api_key: cfgApiKey || undefined,
+          model: cfgModel,
+        }),
+      });
+      if (res.ok) {
+        const updated: AgentConfig = await res.json();
+        setAgentConfig(updated);
+        setHealth((h) => ({ ...h, mode: updated.mode }));
+        const mRes = await fetch("/api/models");
+        if (mRes.ok) setAvailModels(await mRes.json());
+        setCfgApiKey("");
+        setCfgStatus("Applied ✓");
+      } else {
+        setCfgStatus("Save failed");
+      }
+    } finally {
+      setCfgSaving(false);
+    }
+  };
 
   // Poll run state + timer
   useEffect(() => {
@@ -1013,16 +1101,92 @@ export default function App() {
                   className="overflow-hidden"
                 >
                   <div className="border-t border-white/5 mt-3 pt-3 space-y-3">
-                    {/* LLM Config */}
-                    <div>
-                      <div className="flex items-center gap-1.5 mb-1.5">
+                    {/* LLM Config (Editable) */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5">
                         <Bot className="w-3 h-3 text-amber-400/60" />
-                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">LLM Configuration</span>
+                        <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">LLM &amp; Provider Settings</span>
                       </div>
-                      <div className="font-mono text-[10px] space-y-1 pl-4">
-                        <div className="text-slate-500">Base URL: <span className="text-slate-300 break-all">{agentConfig.base_url}</span></div>
-                        <div className="text-slate-500">Planner: <span className="text-amber-300">{agentConfig.model}</span></div>
-                        <div className="text-slate-500">Quarantine: <span className="text-slate-300">{agentConfig.quarantine_model}</span></div>
+
+                      <div className="space-y-1.5 font-mono text-[10px]">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select
+                            value={cfgProvider}
+                            onChange={(e) => handleProviderChange(e.target.value)}
+                            className="bg-black/50 border border-white/10 rounded px-1.5 py-1 text-slate-200"
+                          >
+                            <option value="openai">OpenAI / Compat</option>
+                            <option value="anthropic">Anthropic</option>
+                            <option value="gemini">Gemini (OpenAI)</option>
+                            <option value="ollama">Ollama (Local)</option>
+                          </select>
+                          <select
+                            value={cfgMode}
+                            onChange={(e) => setCfgMode(e.target.value)}
+                            className="bg-black/50 border border-white/10 rounded px-1.5 py-1 text-slate-200"
+                          >
+                            <option value="LIVE">MODE: LIVE</option>
+                            <option value="REPLAY">MODE: REPLAY</option>
+                          </select>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={cfgBaseUrl}
+                          onChange={(e) => setCfgBaseUrl(e.target.value)}
+                          placeholder="Base URL (e.g. https://api.openai.com/v1)"
+                          className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
+                        />
+
+                        <input
+                          type="password"
+                          value={cfgApiKey}
+                          onChange={(e) => setCfgApiKey(e.target.value)}
+                          placeholder={agentConfig.has_api_key ? "API Key (leave blank to keep current)" : "Enter API Key (sk-...)"}
+                          className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
+                        />
+
+                        <div className="flex gap-1.5">
+                          {cfgFetchedModels.length > 0 ? (
+                            <select
+                              value={cfgModel}
+                              onChange={(e) => setCfgModel(e.target.value)}
+                              className="flex-1 bg-black/50 border border-white/10 rounded px-1.5 py-1 text-amber-300 min-w-0"
+                            >
+                              {!cfgFetchedModels.includes(cfgModel) && cfgModel && (
+                                <option value={cfgModel}>{cfgModel}</option>
+                              )}
+                              {cfgFetchedModels.map((m) => (
+                                <option key={m} value={m}>{m}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={cfgModel}
+                              onChange={(e) => setCfgModel(e.target.value)}
+                              placeholder="Model ID"
+                              className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-amber-300 min-w-0"
+                            />
+                          )}
+                          <button
+                            onClick={handleFetchModels}
+                            className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 shrink-0"
+                          >
+                            Fetch
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <span className="text-[10px] text-amber-400/80 truncate">{cfgStatus || ""}</span>
+                          <button
+                            onClick={handleSaveConfig}
+                            disabled={cfgSaving}
+                            className="px-3 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold shrink-0"
+                          >
+                            {cfgSaving ? "Saving…" : "Apply"}
+                          </button>
+                        </div>
                       </div>
                     </div>
 

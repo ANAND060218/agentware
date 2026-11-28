@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -287,36 +288,110 @@ async def get_policy():
 
 
 # ── Models & Config ─────────────────────────────────────────────────
+PROVIDER_DEFAULT_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+    "ollama": "http://localhost:11434/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+}
+
+
+class FetchModelsRequest(BaseModel):
+    provider: str = "openai"
+    base_url: str = ""
+    api_key: str = ""
+
+
+class UpdateConfigRequest(BaseModel):
+    mode: str | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+
+
+async def _fetch_provider_models(provider: str, base_url: str, api_key: str) -> tuple[list[str], str | None]:
+    """Fetch available models from OpenAI-compatible, Ollama, Gemini, or Anthropic."""
+    prov = provider.lower()
+    url = (base_url or PROVIDER_DEFAULT_URLS.get(prov, "")).rstrip("/")
+
+    if prov == "anthropic":
+        if not api_key or api_key.startswith("sk-your-"):
+            return ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"], "Enter Anthropic API key to verify"
+        return ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"], None
+
+    if prov != "ollama" and (not api_key or api_key.startswith("sk-your-")):
+        return [], "No API key configured"
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(10.0)) as client:
+            resp = await client.get(f"{url}/models")
+            resp.raise_for_status()
+            data = resp.json()
+            models = [m.get("id", "unknown") for m in data.get("data", [])]
+            if not models and "models" in data:
+                models = [m.get("name", "unknown") for m in data.get("models", [])]
+            return models, None
+    except Exception as exc:
+        return [], str(exc)
+
+
 @router.get("/models")
 async def list_models():
     """Fetch available models from the configured LLM provider."""
     s = _settings
-    base_url = s.planner_llm.base_url.rstrip("/")
-    api_key = s.planner_llm.api_key
-    has_key = bool(api_key and not api_key.startswith("sk-your-"))
-
-    if not has_key:
-        return {"models": [], "current": s.planner_llm.model, "provider": s.planner_llm.provider, "error": "No API key configured"}
-
-    try:
-        async with httpx.AsyncClient(
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            timeout=httpx.Timeout(10.0),
-        ) as client:
-            resp = await client.get(f"{base_url}/models")
-            resp.raise_for_status()
-            data = resp.json()
-            models = [m.get("id", "unknown") for m in data.get("data", [])]
-    except Exception as exc:
-        return {"models": [], "current": s.planner_llm.model, "provider": s.planner_llm.provider, "error": str(exc)}
-
-    return {
+    models, err = await _fetch_provider_models(
+        s.planner_llm.provider, s.planner_llm.base_url, s.planner_llm.api_key
+    )
+    resp: dict[str, Any] = {
         "models": models,
         "current": s.planner_llm.model,
         "provider": s.planner_llm.provider,
-        "base_url": base_url,
+        "base_url": s.planner_llm.base_url.rstrip("/"),
         "mode": s.mode,
     }
+    if err:
+        resp["error"] = err
+    return resp
+
+
+@router.post("/models/fetch")
+async def fetch_models(req: FetchModelsRequest):
+    """Fetch available models for arbitrary provider/base_url/api_key before saving."""
+    key = req.api_key if req.api_key and not req.api_key.startswith("••") else _settings.planner_llm.api_key
+    models, err = await _fetch_provider_models(req.provider, req.base_url, key)
+    return {"models": models, "error": err}
+
+
+@router.post("/config")
+async def update_config(req: UpdateConfigRequest):
+    """Update active runtime LLM provider, base_url, api_key, model, or mode (in-memory only)."""
+    global _settings
+    from backend.config import LLMConfig
+
+    cur = _settings.planner_llm
+    new_provider = req.provider or cur.provider
+    new_url = req.base_url if req.base_url is not None else cur.base_url
+    new_key = req.api_key if (req.api_key is not None and not req.api_key.startswith("••") and req.api_key != "") else cur.api_key
+    new_model = req.model or cur.model
+    new_mode = req.mode.upper() if req.mode and req.mode.upper() in {"LIVE", "REPLAY"} else _settings.mode
+
+    new_planner = LLMConfig(provider=new_provider, base_url=new_url, api_key=new_key, model=new_model)
+    new_quarantine = LLMConfig(provider=new_provider, base_url=new_url, api_key=new_key, model=new_model)
+    _settings = dataclasses.replace(_settings, mode=new_mode, planner_llm=new_planner, quarantine_llm=new_quarantine)
+
+    # Keep main.settings in sync for LogWatcher & /api/health
+    try:
+        import backend.main as main_mod
+        main_mod.settings = _settings
+    except Exception:
+        pass
+
+    return await get_config()
 
 
 @router.get("/config")
