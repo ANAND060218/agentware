@@ -10,4 +10,4 @@
 
 | Timestamp | Milestone | What Happened | What We Did |
 |---|---|---|---|
-| _TBD_ | _M2+_ | _First incident goes here_ | _How we handled it_ |
+| 2026-11-28 | Pre-submission audit | `DemoReplayLLM` scripted fallback existed behind `AEGIS_MODE=REPLAY` / missing API key, which would have looked like hardcoded agent output to judges without a key. Also, cassette hashes included run IDs, temp paths, and timestamps, preventing deterministic replay. | Deleted `DemoReplayLLM` completely from `backend/monitoring/runner.py`. Added `canonicalize_text()` + model-agnostic `prompt_hash` in `backend/llm/client.py` & `cassette.py`, and made `REPLAY` mode fail clearly if no live-recorded cassettes exist. |

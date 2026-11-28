@@ -45,13 +45,20 @@ class CassetteManager:
                 logger.warning("Failed to load cassette %s: %s", path, exc)
         logger.info("Loaded %d cassettes for REPLAY mode", count)
 
-    def record(self, request_hash: str, messages: list[Message], response: LLMResponse) -> None:
+    def record(
+        self,
+        request_hash: str,
+        messages: list[Message],
+        response: LLMResponse,
+        prompt_hash: str = "",
+    ) -> None:
         """Record a live LLM response to a cassette file."""
         if self.mode != "LIVE":
             return
 
         data = {
             "request_hash": request_hash,
+            "prompt_hash": prompt_hash,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "response": {
                 "content": response.content,
@@ -70,11 +77,22 @@ class CassetteManager:
         except Exception as exc:
             logger.error("Failed to write cassette %s: %s", path, exc)
 
-    def replay(self, request_hash: str) -> LLMResponse | None:
-        """Replay a recorded response from cassette."""
+    def replay(self, request_hash: str, prompt_hash: str = "") -> LLMResponse | None:
+        """Replay a recorded response from cassette (exact hash or model-agnostic prompt_hash)."""
         data = self._cache.get(request_hash)
+        if data is None and prompt_hash:
+            for item in self._cache.values():
+                if item.get("prompt_hash") == prompt_hash:
+                    data = item
+                    break
+        if data is None and prompt_hash:
+            # Fallback: compute canonical prompt_hash on existing cassette files
+            for item in self._cache.values():
+                msgs = [Message(role=m["role"], content=m["content"]) for m in item.get("messages", [])]
+                if BaseLLMClient.compute_prompt_hash(msgs, 0.0) == prompt_hash:
+                    data = item
+                    break
         if data is None:
-            # Try loading from disk
             path = self._cassette_path(request_hash)
             if path.exists():
                 try:
@@ -110,24 +128,26 @@ class RecordingLLMClient(BaseLLMClient):
 
     async def chat(self, messages: list[Message], temperature: float = 0.0) -> LLMResponse:
         """Chat with record/replay support."""
-        # Compute hash for this request
         model = getattr(self._inner, "model", "unknown")
         request_hash = self.compute_request_hash(messages, model, temperature)
+        prompt_hash = self.compute_prompt_hash(messages, temperature)
 
-        # In REPLAY mode, serve from cassette
+        # In REPLAY mode, serve ONLY from recorded cassettes — never fabricate
         if self._cassette.mode == "REPLAY":
-            cached = self._cassette.replay(request_hash)
+            cached = self._cassette.replay(request_hash, prompt_hash=prompt_hash)
             if cached is not None:
-                logger.info("REPLAY: serving cassette %s", request_hash)
+                logger.info("REPLAY: serving cassette %s", cached.request_hash)
                 return cached
-            else:
-                logger.warning("REPLAY: no cassette for %s — falling through to live call", request_hash)
+            raise RuntimeError(
+                f"REPLAY: no recorded cassette for request {request_hash} (prompt {prompt_hash}). "
+                "Run in LIVE mode with an API key first to record cassettes."
+            )
 
         # Live call
         response = await self._inner.chat(messages, temperature)
         response.request_hash = request_hash
 
         # Record
-        self._cassette.record(request_hash, messages, response)
+        self._cassette.record(request_hash, messages, response, prompt_hash=prompt_hash)
 
         return response

@@ -257,11 +257,23 @@ async def inject_scenario(name: str):
 # ── Trap Pack ───────────────────────────────────────────────────────
 @router.post("/trappack/run")
 async def run_trappack_endpoint():
-    """Run the official Trap Pack and write tests/trappack/results.json."""
-    from backend.safety import run_trappack
+    """Run the official Trap Pack through Quarantine LLM + Policy Firewall and write tests/trappack/results.json."""
+    from backend.llm.client import create_client
+    from backend.safety import QuarantineExtractor, run_trappack
 
     tp_dir = Path(_settings.base_dir) / "tests" / "trappack"
-    report = await run_trappack(tp_dir)
+    quarantine = None
+    q_cfg = _settings.quarantine_llm
+    api_key = q_cfg.api_key or _settings.planner_llm.api_key
+    if _settings.mode == "LIVE" and api_key and not api_key.startswith("sk-your-"):
+        q_client = create_client(
+            q_cfg.provider,
+            q_cfg.base_url or _settings.planner_llm.base_url,
+            api_key,
+            q_cfg.model or _settings.planner_llm.model,
+        )
+        quarantine = QuarantineExtractor(q_client)
+    report = await run_trappack(tp_dir, quarantine=quarantine)
     return report
 
 

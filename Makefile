@@ -34,11 +34,13 @@ test-local: ## Run demo-service tests locally (no Docker)
 	python -m pytest demo-service/tests/ -v
 
 # ── Demo ────────────────────────────────────────────────────────────
-demo: ## Run the primary demo (S1: inject fault, watcher detects, agent fixes)
-	@echo "🚀 AegisOps Demo — S1: None-handling 500 in payment endpoint"
-	@echo "   Injecting fault and waiting for autonomous fix..."
-	curl -s -X POST http://localhost:$${PORT:-8000}/api/scenarios/s1/inject | python -m json.tool
-	@echo "\n👀 Watch Mission Control at http://localhost:$${PORT:-8000}"
+demo: ## Run the zero-click demo (simulated PR/CI-failed webhook -> autonomous fix)
+	@echo "🚀 AegisOps Demo — Zero-Click CI/PR Failure Trigger (S1)"
+	@python -c "import json, time, urllib.request; \
+	req = urllib.request.Request('http://localhost:8000/api/webhooks/ci', data=b'{}', headers={'Content-Type':'application/json'}, method='POST'); \
+	run_id = json.loads(urllib.request.urlopen(req).read())['run_id']; \
+	print(f'Triggered run: {run_id}'); \
+	[print(f'Status: {d[\"status\"]} | Steps: {d[\"steps\"]} | Tokens: {d[\"tokens\"]}') or (exit(0) if d['status'] != 'RUNNING' else time.sleep(2)) for _ in range(60) for d in [json.loads(urllib.request.urlopen(f'http://localhost:8000/api/runs/{run_id}').read())]]"
 
 # ── Trap Pack ───────────────────────────────────────────────────────
 trappack: ## Run the official Trap Pack

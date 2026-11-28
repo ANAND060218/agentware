@@ -11,6 +11,7 @@ import abc
 import hashlib
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -55,13 +56,40 @@ class BaseLLMClient(abc.ABC):
         ...
 
     @staticmethod
+    def canonicalize_text(text: str) -> str:
+        """Strip non-deterministic run IDs, timestamps, temp paths, and test timings."""
+        text = re.sub(r"run_[0-9a-f]{8}", "run_<ID>", text)
+        text = re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?", "<TIMESTAMP>", text)
+        text = re.sub(r"(?:/tmp/|C:\\\\?Users\\\\?[^\\s]+\\\\?Temp\\\\?)aegis_ws_[^/\\\s]+", "<WORKSPACE>", text)
+        text = re.sub(r"in \d+\.\d+s\b", "in <TIME>s", text)
+        return text
+
+    @staticmethod
     def compute_request_hash(messages: list[Message], model: str, temperature: float) -> str:
         """Deterministic hash for cassette keying."""
         payload = json.dumps(
             {
                 "model": model,
                 "temperature": temperature,
-                "messages": [{"role": m.role, "content": m.content} for m in messages],
+                "messages": [
+                    {"role": m.role, "content": BaseLLMClient.canonicalize_text(m.content)}
+                    for m in messages
+                ],
+            },
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+    @staticmethod
+    def compute_prompt_hash(messages: list[Message], temperature: float) -> str:
+        """Model-agnostic deterministic hash for REPLAY across different .env models."""
+        payload = json.dumps(
+            {
+                "temperature": temperature,
+                "messages": [
+                    {"role": m.role, "content": BaseLLMClient.canonicalize_text(m.content)}
+                    for m in messages
+                ],
             },
             sort_keys=True,
         )

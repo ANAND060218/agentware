@@ -21,6 +21,10 @@ models:
   ollama-local:
     input_per_1m: 0.00
     output_per_1m: 0.00
+  qwen3.8:27b:
+    input_per_1m: 0.00
+    output_per_1m: 0.00
+    self_hosted: true
   # Bedrock Mantle models — update IDs from your console
   # bedrock-qwen-coder:
   #   input_per_1m: 0.00

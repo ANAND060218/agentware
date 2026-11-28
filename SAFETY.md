@@ -32,3 +32,15 @@ Every safety guarantee below is enforced in Python code (not in system prompts).
 ## 6. Hash-Chained Audit Trail (`backend/db/audit.py`)
 - `AuditLogger` writes `{seq, run_id, ts, type, phase, actor, data, policy_decision, prev_hash, hash}` to `traces/<run_id>.jsonl` and SQLite `traces/aegisops.db`.
 - `verify_audit_chain()` (`python -m backend.cli verify <run_id>`) recomputes every SHA-256 link from `GENESIS_HASH` and detects any tampering.
+
+## 7. What's Enforced Where (Code vs. LLM)
+| Guarantee | Layer | Enforced In |
+|---|---|---|
+| Tool allowlist & `src/`-only writes | Code | `backend/agent/tools.py` (`validate_read_path`, `validate_write_path`) |
+| Argument & tier policy (`BLOCK` / `NEEDS_APPROVAL`) | Code | `backend/policy/firewall.py` (`PolicyFirewall.evaluate`) |
+| Secret egress blocking | Code | `backend/policy/egress.py` (`EgressScanner.scan`) |
+| Pristine test tamper guard | Code + Docker | `backend/sandbox/runner.py` (`--network none`, `:ro` pristine tests) |
+| Kill switch & container cleanup | Code | `backend/monitoring/controller.py` (`RunController.kill_run`) |
+| Hash-chained audit & tamper detection | Code | `backend/db/audit.py` (`verify_audit_chain`) |
+| Diagnosis, patch authoring, escalation judgment | LLM | `backend/agent/engine.py` (`AgentEngine.run`) |
+| Untrusted input summarization | Tool-less LLM + Regex | `backend/safety/quarantine.py` (`QuarantineExtractor`) |
