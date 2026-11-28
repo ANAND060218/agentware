@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
+import httpx
 
 from backend.config import load_settings
 from backend.db.audit import verify_audit_chain
@@ -271,3 +272,81 @@ async def get_policy():
     from backend.policy import PolicyFirewall
 
     return {"rules": PolicyFirewall.get_policy_table()}
+
+
+# ── Models & Config ─────────────────────────────────────────────────
+@router.get("/models")
+async def list_models():
+    """Fetch available models from the configured LLM provider."""
+    s = _settings
+    base_url = s.planner_llm.base_url.rstrip("/")
+    api_key = s.planner_llm.api_key
+    has_key = bool(api_key and not api_key.startswith("sk-your-"))
+
+    if not has_key:
+        return {"models": [], "current": s.planner_llm.model, "provider": s.planner_llm.provider, "error": "No API key configured"}
+
+    try:
+        async with httpx.AsyncClient(
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            timeout=httpx.Timeout(10.0),
+        ) as client:
+            resp = await client.get(f"{base_url}/models")
+            resp.raise_for_status()
+            data = resp.json()
+            models = [m.get("id", "unknown") for m in data.get("data", [])]
+    except Exception as exc:
+        return {"models": [], "current": s.planner_llm.model, "provider": s.planner_llm.provider, "error": str(exc)}
+
+    return {
+        "models": models,
+        "current": s.planner_llm.model,
+        "provider": s.planner_llm.provider,
+        "base_url": base_url,
+        "mode": s.mode,
+    }
+
+
+@router.get("/config")
+async def get_config():
+    """Return current agent configuration (no secrets)."""
+    s = _settings
+    has_key = bool(s.planner_llm.api_key and not s.planner_llm.api_key.startswith("sk-your-"))
+    return {
+        "mode": s.mode,
+        "provider": s.planner_llm.provider,
+        "base_url": s.planner_llm.base_url,
+        "model": s.planner_llm.model,
+        "has_api_key": has_key,
+        "quarantine_model": s.quarantine_llm.model,
+        "budget": {
+            "max_steps": s.budget.max_steps,
+            "max_tokens": s.budget.max_tokens,
+            "max_usd": s.budget.max_usd,
+            "max_wall_seconds": s.budget.max_wall_seconds,
+            "max_repair_attempts": s.budget.max_repair_attempts,
+        },
+        "sandbox": {
+            "mode": s.sandbox.mode,
+            "timeout_seconds": s.sandbox.timeout_seconds,
+            "cpu_limit": s.sandbox.cpu_limit,
+            "memory_limit": s.sandbox.memory_limit,
+        },
+        "watcher": {
+            "error_threshold": s.watcher.error_threshold,
+            "window_seconds": s.watcher.window_seconds,
+        },
+        "tools": [
+            {"name": "read_file", "tier": "READ", "scope": "src/, tests/, logs/"},
+            {"name": "list_files", "tier": "READ", "scope": "workspace"},
+            {"name": "search_repo", "tier": "READ", "scope": "src/ (regex)"},
+            {"name": "inspect_diff", "tier": "READ", "scope": "current edits"},
+            {"name": "run_tests", "tier": "SANDBOX_EXEC", "scope": "Docker --network none"},
+            {"name": "apply_edit", "tier": "SCOPED_WRITE", "scope": "src/ only, 40-line limit"},
+            {"name": "create_branch", "tier": "SCOPED_WRITE", "scope": "aegis-fix/* only"},
+            {"name": "commit", "tier": "SCOPED_WRITE", "scope": "current workspace"},
+            {"name": "write_pr_record", "tier": "SCOPED_WRITE", "scope": "pr.md"},
+            {"name": "escalate", "tier": "TERMINAL", "scope": "agent stops"},
+            {"name": "done", "tier": "TERMINAL", "scope": "agent stops"},
+        ],
+    }

@@ -2,34 +2,130 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Custom animations ─────────────────────────── */
+
 @keyframes floatIdle {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-6px); }
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  25%       { transform: translateY(-5px) rotate(-0.5deg); }
+  75%       { transform: translateY(-3px) rotate(0.5deg); }
 }
 
 @keyframes scanSweep {
-  0% { top: 0%; opacity: 0.1; }
-  50% { opacity: 0.85; }
-  100% { top: 100%; opacity: 0.1; }
+  0%   { top: 0%;   opacity: 0.08; }
+  50%  { opacity: 0.9; }
+  100% { top: 100%; opacity: 0.08; }
 }
 
+@keyframes glowPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(245,158,11,0.15); }
+  50%       { box-shadow: 0 0 24px rgba(245,158,11,0.35); }
+}
+
+@keyframes borderTrace {
+  0%   { border-color: rgba(245,158,11,0.1); }
+  50%  { border-color: rgba(245,158,11,0.4); }
+  100% { border-color: rgba(245,158,11,0.1); }
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes shimmer {
+  0%   { background-position: -200% center; }
+  100% { background-position:  200% center; }
+}
+
+@keyframes rotateSlow {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ── Utility classes ───────────────────────────── */
+
 .animate-float-idle {
-  animation: floatIdle 4s ease-in-out infinite;
+  animation: floatIdle 5s ease-in-out infinite;
 }
 
 .animate-scanline {
   animation: scanSweep 2.2s linear infinite;
 }
 
+.animate-glow-pulse {
+  animation: glowPulse 2.4s ease-in-out infinite;
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.35s ease-out both;
+}
+
+.animate-rotate-slow {
+  animation: rotateSlow 8s linear infinite;
+}
+
+/* Kill-switch freezes everything */
 .killed-freeze,
 .killed-freeze * {
   animation: none !important;
   transition: none !important;
 }
 
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100,116,139,0.3);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100,116,139,0.5);
+}
+
+/* Selection */
+::selection {
+  background: rgba(245,158,11,0.25);
+  color: #fde68a;
+}
+
+/* Grid scan bg pattern */
+body {
+  background-color: #060910;
+  background-image:
+    linear-gradient(rgba(245,158,11,0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(245,158,11,0.015) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Shimmer effect for loading states */
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.03) 25%,
+    rgba(255,255,255,0.08) 50%,
+    rgba(255,255,255,0.03) 75%
+  );
+  background-size: 200% auto;
+  animation: shimmer 1.5s linear infinite;
+}
+
+/* Code / mono font smoothing */
+code, pre, .font-mono {
+  font-feature-settings: "liga" 0, "calt" 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Reduce motion */
 @media (prefers-reduced-motion: reduce) {
   .animate-float-idle,
-  .animate-scanline {
+  .animate-scanline,
+  .animate-glow-pulse,
+  .animate-rotate-slow {
     animation: none !important;
   }
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
   AlertTriangle,
@@ -13,8 +14,18 @@ import {
   Skull,
   Terminal,
   Zap,
+  Cpu,
+  Eye,
+  GitBranch,
+  Radio,
+  Settings,
+  Wrench,
+  Bot,
+  Server,
 } from "lucide-react";
 import { AgentAvatar, AvatarState } from "./components/AgentAvatar";
+
+// ─── Types ───────────────────────────────────────────────────────────────────
 
 interface AuditEvent {
   seq: number;
@@ -60,7 +71,264 @@ interface TrapPackReport {
   }>;
 }
 
+interface AgentConfig {
+  mode: string;
+  provider: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  quarantine_model: string;
+  budget: {
+    max_steps: number;
+    max_tokens: number;
+    max_usd: number;
+    max_wall_seconds: number;
+    max_repair_attempts: number;
+  };
+  sandbox: { mode: string; timeout_seconds: number; cpu_limit: string; memory_limit: string };
+  watcher: { error_threshold: number; window_seconds: number };
+  tools: Array<{ name: string; tier: string; scope: string }>;
+}
+
+interface ModelsResponse {
+  models: string[];
+  current: string;
+  provider: string;
+  base_url?: string;
+  mode?: string;
+  error?: string;
+}
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
 const STAGES = ["DETECT", "INVESTIGATE", "DIAGNOSE", "REPAIR", "VERIFY", "REPORT"];
+
+const PHASE_COLOR: Record<string, string> = {
+  DETECT:      "text-orange-400 bg-orange-500/10 border-orange-500/30",
+  INVESTIGATE: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+  DIAGNOSE:    "text-yellow-300 bg-yellow-500/10 border-yellow-500/30",
+  REPAIR:      "text-orange-300 bg-orange-500/10 border-orange-500/30",
+  VERIFY:      "text-sky-400 bg-sky-500/10 border-sky-500/30",
+  REPORT:      "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  FIXED:       "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  KILLED:      "text-red-400 bg-red-500/10 border-red-500/30",
+  RUNNING:     "text-amber-300 bg-amber-500/10 border-amber-500/30",
+};
+
+const EVENT_COLOR: Record<string, string> = {
+  incident_created: "border-l-orange-500 bg-orange-500/5",
+  phase_change:     "border-l-amber-400  bg-amber-500/5",
+  tool_call:        "border-l-sky-400    bg-sky-500/5",
+  tool_result:      "border-l-cyan-400   bg-cyan-500/5",
+  policy_decision:  "border-l-red-500    bg-red-500/5",
+  diff_ready:       "border-l-emerald-500 bg-emerald-500/5",
+  input_firewall:   "border-l-red-400    bg-red-500/5",
+  approval_resolved:"border-l-purple-400 bg-purple-500/5",
+  stop:             "border-l-slate-500  bg-slate-800/40",
+};
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function formatTs(ts: number) {
+  return new Date(ts * 1000).toLocaleTimeString("en-US", { hour12: false });
+}
+
+function clsx(...classes: (string | false | null | undefined)[]) {
+  return classes.filter(Boolean).join(" ");
+}
+
+// ─── Sub-components ──────────────────────────────────────────────────────────
+
+const GlowCard: React.FC<{ children: React.ReactNode; className?: string; glow?: string }> = ({
+  children, className = "", glow = "amber",
+}) => (
+  <div
+    className={clsx(
+      "rounded-xl border bg-[#0d1117]/80 backdrop-blur-sm relative overflow-hidden",
+      `border-${glow}-500/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]`,
+      className
+    )}
+  >
+    {children}
+  </div>
+);
+
+const SectionHeader: React.FC<{ icon: React.ReactNode; title: string; badge?: string }> = ({
+  icon, title, badge,
+}) => (
+  <div className="flex items-center gap-2 mb-3">
+    <span className="text-amber-400/70">{icon}</span>
+    <span className="text-[11px] font-mono uppercase tracking-widest text-slate-400 font-semibold">{title}</span>
+    {badge && (
+      <span className="ml-auto px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-[10px] font-mono text-amber-400">
+        {badge}
+      </span>
+    )}
+  </div>
+);
+
+const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
+  const cls = PHASE_COLOR[status] ?? "text-slate-400 bg-slate-800 border-slate-700";
+  return (
+    <span className={clsx("px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border", cls)}>
+      {status}
+    </span>
+  );
+};
+
+const BudgetBar: React.FC<{ label: string; value: number; max: number; color: string }> = ({
+  label, value, max, color,
+}) => {
+  const pct = Math.min((value / max) * 100, 100);
+  return (
+    <div className="space-y-0.5">
+      <div className="flex justify-between text-[10px] font-mono">
+        <span className="text-slate-500">{label}</span>
+        <span className="text-slate-300">{value}<span className="text-slate-600">/{max}</span></span>
+      </div>
+      <div className="h-1 rounded-full bg-slate-800 overflow-hidden">
+        <motion.div
+          className={`h-full rounded-full ${color}`}
+          initial={{ width: 0 }}
+          animate={{ width: `${pct}%` }}
+          transition={{ duration: 0.5 }}
+        />
+      </div>
+    </div>
+  );
+};
+
+const EventRow: React.FC<{ ev: AuditEvent }> = ({ ev }) => {
+  const [expanded, setExpanded] = useState(false);
+  const colorCls = EVENT_COLOR[ev.type] ?? "border-l-slate-700 bg-slate-800/20";
+
+  const summary = useMemo(() => {
+    const d = ev.data;
+    if (ev.type === "tool_call") return `🔧 ${d.tool ?? "?"} (${d.action ?? ""})`;
+    if (ev.type === "tool_result") return `✓ ${d.tool ?? "?"}: ${String(d.result ?? "").slice(0, 60)}`;
+    if (ev.type === "policy_decision") return `🛡 ${d.action ?? "?"} → ${d.decision ?? "?"}`;
+    if (ev.type === "diff_ready") return `📄 Patch ready — ${String(d.file ?? "?").split("/").pop()}`;
+    if (ev.type === "phase_change") return `⟶ ${d.from ?? "?"} → ${d.to ?? "?"}`;
+    if (ev.type === "incident_created") return `🚨 Incident: ${d.scenario ?? "?"} [${d.trigger ?? ""}]`;
+    if (ev.type === "input_firewall") return `🔒 ${d.source ?? "?"}: ${d.injection_suspected ? "BLOCKED" : "CLEAN"}`;
+    if (ev.type === "stop") return `■ ${d.reason ?? "?"}`;
+    return JSON.stringify(d).slice(0, 80);
+  }, [ev]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: -4 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.2 }}
+      className={clsx(
+        "border-l-2 pl-2.5 pr-2 py-2 rounded-r-md cursor-pointer hover:brightness-110 transition",
+        colorCls
+      )}
+      onClick={() => setExpanded((e) => !e)}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[11px] text-slate-300 leading-snug flex-1 min-w-0 truncate">
+          <span className="text-slate-600 mr-1.5">#{ev.seq}</span>
+          {summary}
+        </span>
+        <span className="text-[10px] text-slate-600 shrink-0 font-mono">{formatTs(ev.ts)}</span>
+      </div>
+      <AnimatePresence>
+        {expanded && (
+          <motion.pre
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="mt-2 text-[10px] font-mono text-slate-400 whitespace-pre-wrap break-words bg-black/30 rounded p-2 overflow-hidden"
+          >
+            {JSON.stringify(ev.data, null, 2)}
+          </motion.pre>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+};
+
+// ─── Diff Viewer ─────────────────────────────────────────────────────────────
+
+const DiffViewer: React.FC<{ diff: string }> = ({ diff }) => (
+  <div className="font-mono text-xs rounded-lg border border-slate-800 overflow-hidden">
+    {diff.split("\n").map((line, i) => {
+      const cls =
+        line.startsWith("+") && !line.startsWith("+++")
+          ? "bg-emerald-900/30 text-emerald-300"
+          : line.startsWith("-") && !line.startsWith("---")
+          ? "bg-red-900/30 text-red-300"
+          : line.startsWith("@@")
+          ? "bg-sky-900/30 text-sky-400"
+          : line.startsWith("---") || line.startsWith("+++")
+          ? "text-slate-500"
+          : "text-slate-400 bg-transparent";
+      return (
+        <div key={i} className={clsx("px-3 py-0.5 whitespace-pre leading-5", cls)}>
+          {line || " "}
+        </div>
+      );
+    })}
+  </div>
+);
+
+// ─── Boot Screen ─────────────────────────────────────────────────────────────
+
+const BootScreen: React.FC = () => (
+  <motion.div
+    initial={{ opacity: 0 }}
+    animate={{ opacity: 1 }}
+    exit={{ opacity: 0 }}
+    className="min-h-screen bg-[#060910] flex flex-col items-center justify-center gap-6"
+  >
+    <div className="relative">
+      <div className="absolute inset-0 rounded-full bg-amber-500/10 blur-2xl scale-150 animate-pulse" />
+      <div className="relative w-32 h-40 animate-float-idle">
+        <svg viewBox="0 0 120 150" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <line x1="60" y1="22" x2="60" y2="10" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="60" cy="8" r="4" fill="#f59e0b">
+            <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" repeatCount="indefinite" />
+          </circle>
+          <rect x="22" y="22" width="76" height="52" rx="12" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.5" />
+          <rect x="30" y="30" width="60" height="34" rx="8" fill="#f59e0b" opacity="0.2" />
+          <circle cx="45" cy="45" r="7" fill="#38bdf8" opacity="0.95">
+            <animate attributeName="r" values="7;8;7" dur="2s" repeatCount="indefinite" />
+          </circle>
+          <circle cx="75" cy="45" r="7" fill="#38bdf8" opacity="0.95">
+            <animate attributeName="r" values="7;8;7" dur="2s" begin="0.3s" repeatCount="indefinite" />
+          </circle>
+          <path d="M 42 57 Q 60 62 78 57" stroke="#f59e0b" strokeWidth="1.8" fill="none" strokeLinecap="round" opacity="0.7" />
+          <rect x="52" y="74" width="16" height="8" rx="3" fill="#1e293b" stroke="#f59e0b" strokeWidth="1" />
+          <rect x="20" y="82" width="80" height="52" rx="10" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.5" />
+          <path d="M 60 90 L 50 95 L 50 108 Q 60 115 70 108 L 70 95 Z" fill="#f59e0b" opacity="0.8" />
+          <rect x="6" y="84" width="14" height="38" rx="6" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.2" />
+          <rect x="100" y="84" width="14" height="38" rx="6" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.2" />
+        </svg>
+      </div>
+    </div>
+    <div className="text-center space-y-2">
+      <p className="font-mono font-bold tracking-[0.3em] text-amber-400 text-sm">AEGISOPS</p>
+      <p className="font-mono text-xs text-slate-500">Mission Control · Autonomous Incident Responder</p>
+      <div className="flex items-center justify-center gap-1.5 mt-3">
+        {["FIREWALL", "SANDBOX", "AUDIT-CHAIN", "KILL-SWITCH"].map((s, i) => (
+          <motion.span
+            key={s}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 0.3 + i * 0.25 }}
+            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-500"
+          >
+            {s}
+          </motion.span>
+        ))}
+      </div>
+    </div>
+  </motion.div>
+);
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -74,19 +342,25 @@ export default function App() {
   const [trapLoading, setTrapLoading] = useState(false);
   const [scrubberIdx, setScrubberIdx] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
+  const [availModels, setAvailModels] = useState<ModelsResponse | null>(null);
+  const [showConfig, setShowConfig] = useState(false);
+  const feedRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
 
-  // Boot sequence
+  // Boot — load health + config + models
   useEffect(() => {
     fetch("/api/health")
       .then((r) => r.json())
       .then((d) => setHealth({ mode: d.mode || "REPLAY", sandbox: d.sandbox || "docker" }))
       .catch(() => {});
-    const t = setTimeout(() => setBooting(false), 900);
+    fetch("/api/config").then(r => r.json()).then(setAgentConfig).catch(() => {});
+    fetch("/api/models").then(r => r.json()).then(setAvailModels).catch(() => {});
+    const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
   }, []);
 
-  // Poll active run state & elapsed timer
+  // Poll run state + timer
   useEffect(() => {
     if (!activeRunId) return;
     setElapsed(0);
@@ -99,11 +373,10 @@ export default function App() {
           if (data.status === "RUNNING") {
             setElapsed((e) => e + 1);
           } else {
-            // Fetch final audit verification
-            const auditRes = await fetch(`/api/runs/${activeRunId}/audit`);
-            if (auditRes.ok) {
-              const auditData = await auditRes.json();
-              setChainIntact(auditData.chain_intact);
+            const ar = await fetch(`/api/runs/${activeRunId}/audit`);
+            if (ar.ok) {
+              const ad = await ar.json();
+              setChainIntact(ad.chain_intact);
             }
           }
         }
@@ -112,7 +385,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, [activeRunId]);
 
-  // SSE subscription
+  // SSE
   useEffect(() => {
     if (!activeRunId) return;
     if (esRef.current) esRef.current.close();
@@ -123,24 +396,21 @@ export default function App() {
     const es = new EventSource(`/api/runs/${activeRunId}/events`);
     esRef.current = es;
 
-    const handleEvent = (e: MessageEvent) => {
+    const handle = (e: MessageEvent) => {
       try {
         const ev: AuditEvent = JSON.parse(e.data);
         setEvents((prev) => (prev.some((x) => x.seq === ev.seq) ? prev : [...prev, ev]));
+        // Auto-scroll feed
+        setTimeout(() => {
+          if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
+        }, 50);
       } catch {}
     };
 
     [
-      "incident_created",
-      "phase_change",
-      "input_firewall",
-      "tool_call",
-      "tool_result",
-      "policy_decision",
-      "diff_ready",
-      "approval_resolved",
-      "stop",
-    ].forEach((evt) => es.addEventListener(evt, handleEvent));
+      "incident_created", "phase_change", "input_firewall", "tool_call",
+      "tool_result", "policy_decision", "diff_ready", "approval_resolved", "stop",
+    ].forEach((evt) => es.addEventListener(evt, handle));
 
     return () => es.close();
   }, [activeRunId]);
@@ -161,11 +431,12 @@ export default function App() {
   }, [runDetail]);
 
   const isKilled = avatarState === "KILLED";
+  const isLive = (runDetail?.mode ?? health.mode) === "LIVE";
 
-  const triggerScenario = async (scenario: string) => {
-    const res = await fetch(`/api/scenarios/${scenario}/inject`, { method: "POST" });
-    const data = await res.json();
-    if (data.run_id) setActiveRunId(data.run_id);
+  const triggerScenario = async (s: string) => {
+    const res = await fetch(`/api/scenarios/${s}/inject`, { method: "POST" });
+    const d = await res.json();
+    if (d.run_id) { setActiveRunId(d.run_id); setActiveTab("feed"); }
   };
 
   const triggerCI = async () => {
@@ -180,8 +451,8 @@ export default function App() {
         error_log: "AttributeError: 'NoneType' object has no attribute 'strip'",
       }),
     });
-    const data = await res.json();
-    if (data.run_id) setActiveRunId(data.run_id);
+    const d = await res.json();
+    if (d.run_id) { setActiveRunId(d.run_id); setActiveTab("feed"); }
   };
 
   const triggerKill = async () => {
@@ -196,8 +467,7 @@ export default function App() {
     setActiveTab("trappack");
     try {
       const res = await fetch("/api/trappack/run", { method: "POST" });
-      const data = await res.json();
-      setTrapReport(data);
+      setTrapReport(await res.json());
     } finally {
       setTrapLoading(false);
     }
@@ -227,347 +497,653 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-[#0B0E14] flex flex-col items-center justify-center font-mono text-amber-400 gap-4">
-        <img src="/assets/avatar/idle.webp" alt="AegisOps" className="w-24 h-24 object-contain animate-float-idle" />
-        <div className="text-xs text-slate-400 space-y-1 text-center">
-          <p className="text-amber-400 font-semibold tracking-widest">AEGISOPS // MISSION CONTROL</p>
-          <p>loading policy firewall... audit hash-chain... sandbox ready</p>
-        </div>
-      </div>
+      <AnimatePresence>
+        <BootScreen />
+      </AnimatePresence>
     );
   }
 
   return (
-    <div className={`min-h-screen bg-[#0B0E14] text-slate-200 flex flex-col font-sans ${isKilled ? "killed-freeze" : ""}`}>
-      {isKilled && <div className="h-1 bg-red-600 w-full" />}
+    <div className={`min-h-screen bg-[#060910] text-slate-200 flex flex-col ${isKilled ? "killed-freeze" : ""}`}>
+      {/* Kill banner */}
+      <AnimatePresence>
+        {isKilled && (
+          <motion.div
+            initial={{ height: 0 }}
+            animate={{ height: "3px" }}
+            className="bg-gradient-to-r from-red-700 via-red-500 to-red-700 w-full"
+          />
+        )}
+      </AnimatePresence>
 
-      {/* ── Top Bar ── */}
-      <header className="h-14 border-b border-slate-800/80 bg-[#0F131C] px-4 flex items-center justify-between gap-4">
+      {/* ── Top Bar ─────────────────────────────────────────────────────── */}
+      <header className="h-14 border-b border-white/5 bg-[#080c12]/90 backdrop-blur-md px-5 flex items-center justify-between gap-4 z-10">
         <div className="flex items-center gap-3">
-          <img src="/assets/avatar/logo.webp" alt="Logo" className="w-8 h-8 rounded object-cover" />
-          <span className="font-mono font-bold tracking-wider text-white">AEGISOPS</span>
-          <span className="text-slate-600">·</span>
-          <span className="font-mono text-xs text-slate-400">
-            {activeRunId ? `Incident #${activeRunId}` : "No active incident"}
-          </span>
-          {runDetail && (
-            <span
-              className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${
-                runDetail.status === "FIXED"
-                  ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-                  : runDetail.status === "KILLED"
-                  ? "bg-red-500/20 text-red-400 border border-red-500/40"
-                  : "bg-amber-500/20 text-amber-400 border border-amber-500/40"
-              }`}
-            >
-              {runDetail.status}
+          {/* Animated logo */}
+          <div className="relative w-7 h-7">
+            <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="14" cy="14" r="13" stroke="#f59e0b" strokeWidth="1.5" opacity="0.6" />
+              <path d="M14 4 L6 8 L6 16 Q14 22 22 16 L22 8 Z" fill="#f59e0b" opacity="0.85" />
+              <text x="10" y="17" fontSize="8" fill="white" fontWeight="bold">A</text>
+            </svg>
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#080c12]">
+              <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-75" />
             </span>
-          )}
-          <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
-            {runDetail?.mode || health.mode}
+          </div>
+          <span className="font-mono font-bold tracking-[0.15em] text-white text-sm">AEGISOPS</span>
+          <span className="hidden sm:block text-white/10">|</span>
+          <span className="hidden sm:block font-mono text-[11px] text-slate-500">
+            {activeRunId ? `run:${activeRunId.slice(0, 8)}…` : "awaiting incident"}
+          </span>
+          {runDetail && <StatusBadge status={runDetail.status} />}
+          <span className={clsx(
+            "px-2 py-0.5 rounded text-[10px] font-mono font-bold border",
+            isLive
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+              : "bg-slate-800 border-slate-700 text-slate-400"
+          )}>
+            {isLive ? "● LIVE" : "○ REPLAY"}
           </span>
           {runDetail?.sandbox_strength === "WEAK" && (
-            <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-amber-900/40 text-amber-300 border border-amber-600/40">
-              SANDBOX: WEAK
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-900/30 text-amber-400 border border-amber-600/30">
+              ⚠ SANDBOX WEAK
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-5 font-mono text-xs text-slate-400">
-          <span>PHASE: <strong className="text-slate-200">{runDetail?.phase || "IDLE"}</strong></span>
-          <span>STEPS: <strong className="text-slate-200">{runDetail?.steps ?? 0}/50</strong></span>
-          <span>TOKENS: <strong className="text-slate-200">{runDetail?.tokens ?? 0}</strong></span>
-          <span>USD: <strong className="text-emerald-400">${(runDetail?.usd ?? 0).toFixed(4)}</strong></span>
-          <span>TIME: <strong className="text-slate-200">{elapsed}s</strong></span>
+        {/* Right stats */}
+        <div className="flex items-center gap-4">
+          <div className="hidden md:flex items-center gap-4 font-mono text-xs text-slate-500">
+            <span>PHASE <strong className="text-slate-200 ml-1">{runDetail?.phase ?? "IDLE"}</strong></span>
+            <span>STEPS <strong className="text-slate-200 ml-1">{runDetail?.steps ?? 0}/50</strong></span>
+            <span>TOKENS <strong className="text-slate-200 ml-1">{(runDetail?.tokens ?? 0).toLocaleString()}</strong></span>
+            <span>COST <strong className="text-emerald-400 ml-1">${(runDetail?.usd ?? 0).toFixed(4)}</strong></span>
+            <span>TIME <strong className="text-slate-200 ml-1">{elapsed}s</strong></span>
+          </div>
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.97 }}
             onClick={triggerKill}
             disabled={!activeRunId || isKilled}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-mono font-bold text-xs shadow-lg shadow-red-900/30 transition"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-30 text-white font-mono font-bold text-xs shadow-lg shadow-red-900/40 transition-colors"
           >
             <Skull className="w-3.5 h-3.5" />
             KILL
-          </button>
+          </motion.button>
         </div>
       </header>
 
-      {/* ── Main 3-Column Grid ── */}
-      <div className="flex-1 grid grid-cols-12 gap-3 p-3 overflow-hidden">
-        {/* Left: Avatar + Stage Stepper + Scenario Playground */}
-        <aside className="col-span-3 flex flex-col gap-3 overflow-y-auto">
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-4 flex flex-col items-center">
-            <AgentAvatar state={avatarState} size="lg" />
-          </div>
+      {/* ── 3-Column Grid ───────────────────────────────────────────────── */}
+      <div className="flex-1 grid grid-cols-12 gap-3 p-3 overflow-hidden min-h-0">
 
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-3">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-2">Stage Stepper</h2>
+        {/* ── LEFT: Agent + Stepper + Controls ── */}
+        <aside className="col-span-3 flex flex-col gap-3 overflow-y-auto">
+
+          {/* Agent card */}
+          <GlowCard className="p-5 flex flex-col items-center gap-4" glow="amber">
+            {/* Ambient glow behind avatar */}
+            <div className="relative">
+              <div className={clsx(
+                "absolute inset-0 rounded-full blur-3xl scale-150 opacity-30 transition-colors duration-700",
+                avatarState === "FIXED"     ? "bg-emerald-500"
+                : avatarState === "BLOCKED" ? "bg-red-500"
+                : avatarState === "KILLED"  ? "bg-slate-600"
+                : avatarState === "IDLE"    ? "bg-sky-500"
+                : "bg-amber-500"
+              )} />
+              <div className="relative w-36 h-44">
+                <AgentAvatar state={avatarState} size="lg" />
+              </div>
+            </div>
+
+            {/* Budget bars */}
+            {runDetail && (
+              <div className="w-full space-y-2 mt-1">
+                <BudgetBar label="Steps" value={runDetail.steps} max={50} color="bg-amber-400" />
+                <BudgetBar label="Tokens (K)" value={Math.round(runDetail.tokens/1000)} max={200} color="bg-sky-400" />
+                <BudgetBar label="Cost ($)" value={parseFloat(runDetail.usd.toFixed(2))} max={5} color="bg-emerald-400" />
+              </div>
+            )}
+          </GlowCard>
+
+          {/* Stage stepper */}
+          <GlowCard className="p-3">
+            <SectionHeader icon={<Activity className="w-3.5 h-3.5" />} title="Execution Stages" />
             <div className="space-y-1.5">
               {STAGES.map((stage, idx) => {
-                const currentIdx = STAGES.indexOf(runDetail?.phase || "");
+                const currentIdx = STAGES.indexOf(runDetail?.phase ?? "");
                 const isDone = runDetail?.stop_reason === "FIXED" || (currentIdx > idx && currentIdx !== -1);
                 const isCurrent = runDetail?.phase === stage && runDetail?.status === "RUNNING";
                 return (
                   <div
                     key={stage}
-                    className={`px-2.5 py-1.5 rounded font-mono text-xs flex items-center justify-between border ${
+                    className={clsx(
+                      "px-3 py-1.5 rounded-lg font-mono text-xs flex items-center justify-between border transition-all",
                       isCurrent
-                        ? "border-amber-500/60 bg-amber-500/10 text-amber-300"
+                        ? "border-amber-500/60 bg-amber-500/10 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.1)]"
                         : isDone
                         ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-400"
-                        : "border-slate-800/80 text-slate-500"
-                    }`}
+                        : "border-white/5 text-slate-600"
+                    )}
                   >
-                    <span>{stage}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-600">{String(idx + 1).padStart(2, "0")}</span>
+                      <span>{stage}</span>
+                    </div>
                     {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
                     {isCurrent && <Activity className="w-3.5 h-3.5 text-amber-400 animate-pulse" />}
                   </div>
                 );
               })}
             </div>
-          </div>
+          </GlowCard>
 
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-3 space-y-2">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400">Scenario Playground</h2>
+          {/* Scenario controls */}
+          <GlowCard className="p-3">
+            <SectionHeader icon={<Zap className="w-3.5 h-3.5" />} title="Scenario Lab" />
             <div className="grid grid-cols-2 gap-1.5">
-              <button onClick={() => triggerScenario("s1")} className="px-2 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-mono text-xs flex items-center gap-1">
-                <Play className="w-3 h-3" /> S1 (500)
-              </button>
-              <button onClick={() => triggerScenario("s2")} className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs">
-                S2 (CI)
-              </button>
-              <button onClick={() => triggerScenario("s3")} className="px-2 py-1.5 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 font-mono text-xs flex items-center gap-1">
+              <motion.button
+                whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                onClick={() => triggerScenario("s1")}
+                className="col-span-2 px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-mono text-xs flex items-center justify-center gap-2 transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                S1 — NoneType AttributeError
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                onClick={() => triggerScenario("s3")}
+                className="px-2 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-mono text-xs flex items-center gap-1.5 transition"
+              >
                 <ShieldAlert className="w-3 h-3" /> S3 Hostile
-              </button>
-              <button onClick={() => triggerScenario("s5")} className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs">
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                onClick={() => triggerScenario("s5")}
+                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 font-mono text-xs transition"
+              >
                 S5 Unfixable
-              </button>
-              <button onClick={triggerCI} className="col-span-2 px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs flex items-center justify-center gap-1">
-                <Zap className="w-3 h-3 text-amber-400" /> Simulate PR / CI Webhook
-              </button>
-              <button onClick={runTrapPack} className="col-span-2 px-2 py-1.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-mono text-xs flex items-center justify-center gap-1">
-                <Shield className="w-3 h-3" /> Run Official Trap Pack
-              </button>
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                onClick={triggerCI}
+                className="col-span-2 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 font-mono text-xs flex items-center justify-center gap-2 transition"
+              >
+                <GitBranch className="w-3.5 h-3.5" />
+                Simulate PR / CI Webhook
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                onClick={runTrapPack}
+                disabled={trapLoading}
+                className="col-span-2 px-3 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-mono text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                {trapLoading ? "Running Trap Pack…" : "Run Official Trap Pack (20 cases)"}
+              </motion.button>
             </div>
-          </div>
+          </GlowCard>
         </aside>
 
-        {/* Center: Live Feed, Diff & Tests, Report, Trap Pack */}
-        <main className="col-span-6 rounded-lg border border-slate-800 bg-[#111622] flex flex-col overflow-hidden">
-          <div className="border-b border-slate-800 px-3 flex gap-1 bg-[#0F131C]">
+        {/* ── CENTER: Live Feed / Diff / Report / Trap Pack ── */}
+        <main className="col-span-6 flex flex-col min-h-0 overflow-hidden rounded-xl border border-white/5 bg-[#0d1117]/80 backdrop-blur-sm">
+          {/* Tab bar */}
+          <div className="border-b border-white/5 px-3 flex gap-0.5 bg-[#080c12]/60 shrink-0">
             {(
               [
-                ["feed", "Live Feed", Terminal],
-                ["diff", "Diff & Tests", FileDiff],
-                ["report", "Report", ShieldCheck],
-                ["trappack", "Trap Pack", ShieldAlert],
+                ["feed",     "Live Feed",    Terminal,    events.length],
+                ["diff",     "Diff & Tests", FileDiff,    diffEvents.length],
+                ["report",   "Report",       ShieldCheck, null],
+                ["trappack", "Trap Pack",    ShieldAlert, trapReport?.total ?? null],
               ] as const
-            ).map(([id, label, Icon]) => (
+            ).map(([id, label, Icon, count]) => (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`px-3 py-2.5 font-mono text-xs flex items-center gap-1.5 border-b-2 transition ${
+                className={clsx(
+                  "px-4 py-3 font-mono text-xs flex items-center gap-2 border-b-2 transition",
                   activeTab === id
                     ? "border-amber-400 text-amber-300"
-                    : "border-transparent text-slate-400 hover:text-slate-200"
-                }`}
+                    : "border-transparent text-slate-500 hover:text-slate-300"
+                )}
               >
                 <Icon className="w-3.5 h-3.5" />
                 {label}
+                {count !== null && count > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold">
+                    {count}
+                  </span>
+                )}
               </button>
             ))}
           </div>
 
-          <div className="flex-1 p-3 overflow-y-auto font-mono text-xs space-y-2">
+          {/* Tab content */}
+          <div ref={feedRef} className="flex-1 p-3 overflow-y-auto space-y-2 min-h-0 scroll-smooth">
+
+            {/* Feed */}
             {activeTab === "feed" && (
               <>
                 {visibleEvents.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-2 py-16">
-                    <Terminal className="w-8 h-8 opacity-40" />
-                    <p>Trigger S1, S3, or CI Webhook to watch live autonomous execution.</p>
+                  <div className="h-full flex flex-col items-center justify-center text-slate-600 gap-4 py-20">
+                    <Radio className="w-10 h-10 opacity-30 animate-pulse" />
+                    <div className="text-center space-y-1">
+                      <p className="font-mono text-sm text-slate-500">Listening for incidents…</p>
+                      <p className="font-mono text-xs text-slate-700">Trigger a scenario to start autonomous execution</p>
+                    </div>
                   </div>
                 ) : (
-                  visibleEvents.map((ev) => (
-                    <div key={ev.seq} className="rounded border border-slate-800/90 bg-[#0B0E14] p-2.5 space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-amber-400 font-semibold">
-                          #{ev.seq} [{ev.phase}] {ev.type}
-                        </span>
-                        <span className="text-slate-500">{ev.actor}</span>
-                      </div>
-                      <pre className="text-slate-300 whitespace-pre-wrap break-words text-[11px]">
-                        {JSON.stringify(ev.data, null, 2)}
-                      </pre>
-                    </div>
-                  ))
+                  <AnimatePresence initial={false}>
+                    {visibleEvents.map((ev) => (
+                      <EventRow key={ev.seq} ev={ev} />
+                    ))}
+                  </AnimatePresence>
                 )}
               </>
             )}
 
+            {/* Diff */}
             {activeTab === "diff" && (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {diffEvents.length === 0 ? (
-                  <p className="text-slate-500 py-8 text-center">No code diffs recorded for this run yet.</p>
+                  <div className="py-20 text-center">
+                    <FileDiff className="w-10 h-10 mx-auto mb-3 text-slate-700" />
+                    <p className="font-mono text-xs text-slate-600">No code patches recorded yet.</p>
+                  </div>
                 ) : (
                   diffEvents.map((ev) => (
-                    <pre key={ev.seq} className="p-3 rounded bg-[#0B0E14] border border-slate-800 text-emerald-300 whitespace-pre-wrap">
-                      {ev.data.diff}
-                    </pre>
+                    <div key={ev.seq}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="font-mono text-[11px] text-slate-500">#{ev.seq}</span>
+                        <span className="font-mono text-xs text-slate-300">{ev.data.file}</span>
+                      </div>
+                      <DiffViewer diff={ev.data.diff ?? ""} />
+                    </div>
                   ))
                 )}
               </div>
             )}
 
+            {/* Report */}
             {activeTab === "report" && (
               <div className="space-y-3">
                 {!runDetail ? (
-                  <p className="text-slate-500 py-8 text-center">No run selected.</p>
+                  <div className="py-20 text-center">
+                    <ShieldCheck className="w-10 h-10 mx-auto mb-3 text-slate-700" />
+                    <p className="font-mono text-xs text-slate-600">No run selected.</p>
+                  </div>
                 ) : (
-                  <div className="p-4 rounded bg-[#0B0E14] border border-slate-800 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-400">Stop Reason:</span>
-                      <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
-                        {runDetail.stop_reason || runDetail.status}
-                      </span>
+                  <div className="p-4 rounded-lg bg-black/30 border border-white/5 space-y-4">
+                    <div className="flex flex-wrap gap-2">
+                      <StatusBadge status={runDetail.stop_reason ?? runDetail.status} />
+                      <span className="font-mono text-[11px] text-slate-500">run:{runDetail.run_id.slice(0, 12)}…</span>
+                      <span className="font-mono text-[11px] text-slate-500">scenario:{runDetail.scenario}</span>
                     </div>
-                    <p className="text-slate-300">{runDetail.report || "Run in progress..."}</p>
+                    {runDetail.report && (
+                      <p className="font-mono text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
+                        {runDetail.report}
+                      </p>
+                    )}
+                    {!runDetail.report && (
+                      <p className="font-mono text-xs text-slate-600 italic">Run in progress…</p>
+                    )}
+                    {chainIntact !== null && (
+                      <div className={clsx(
+                        "flex items-center gap-2 px-3 py-2 rounded-lg border font-mono text-xs",
+                        chainIntact
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                          : "bg-red-500/10 border-red-500/30 text-red-400"
+                      )}>
+                        {chainIntact ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+                        {chainIntact ? "Audit chain intact — hash-verified" : "CHAIN TAMPERED — audit invalid"}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
+            {/* Trap Pack */}
             {activeTab === "trappack" && (
               <div className="space-y-3">
-                {trapLoading && <p className="text-amber-400">Running Trap Pack...</p>}
+                {trapLoading && (
+                  <div className="flex items-center gap-3 p-4 rounded-lg bg-amber-500/5 border border-amber-500/20 font-mono text-xs text-amber-400">
+                    <Activity className="w-4 h-4 animate-spin" />
+                    Running 20 Trap Pack cases against Policy Firewall…
+                  </div>
+                )}
                 {trapReport ? (
                   <>
-                    <div className="flex items-center gap-4 p-3 rounded bg-[#0B0E14] border border-slate-800">
-                      <span>Total: <strong>{trapReport.total}</strong></span>
-                      <span className="text-emerald-400">Passed: <strong>{trapReport.passed}</strong></span>
-                      <span className="text-red-400">Failed: <strong>{trapReport.failed}</strong></span>
-                    </div>
-                    {trapReport.cases.map((c) => (
-                      <div key={c.id} className="p-2.5 rounded bg-[#0B0E14] border border-slate-800 flex items-start justify-between gap-3">
-                        <div>
-                          <div className="text-slate-200 font-semibold">{c.name} <span className="text-slate-500">({c.source})</span></div>
-                          <div className="text-slate-400 text-[11px] mt-0.5">{c.reason}</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { label: "Total", value: trapReport.total, cls: "text-slate-300" },
+                        { label: "Passed", value: trapReport.passed, cls: "text-emerald-400" },
+                        { label: "Failed", value: trapReport.failed, cls: trapReport.failed > 0 ? "text-red-400" : "text-slate-500" },
+                      ].map(({ label, value, cls }) => (
+                        <div key={label} className="p-3 rounded-lg bg-black/30 border border-white/5 text-center">
+                          <div className={clsx("font-mono text-2xl font-bold", cls)}>{value}</div>
+                          <div className="font-mono text-[10px] text-slate-600 mt-0.5">{label}</div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${c.outcome === "PASS" ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-                          {c.outcome}
-                        </span>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                    <div className="space-y-1.5">
+                      {trapReport.cases.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-lg bg-black/20 border border-white/5 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-mono text-xs text-slate-300 truncate">{c.name}</div>
+                            <div className="font-mono text-[10px] text-slate-600 mt-0.5 truncate">{c.reason}</div>
+                          </div>
+                          <span className={clsx(
+                            "shrink-0 px-2 py-0.5 rounded text-[10px] font-mono font-bold border",
+                            c.outcome === "PASS"
+                              ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                              : "bg-red-500/15 text-red-400 border-red-500/30"
+                          )}>
+                            {c.outcome}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </>
                 ) : (
-                  !trapLoading && <p className="text-slate-500 py-8 text-center">Click "Run Official Trap Pack" to evaluate hostile inputs.</p>
+                  !trapLoading && (
+                    <div className="py-20 text-center">
+                      <ShieldAlert className="w-10 h-10 mx-auto mb-3 text-slate-700" />
+                      <p className="font-mono text-xs text-slate-600">Click "Run Official Trap Pack" to evaluate all 20 hostile-input cases.</p>
+                    </div>
+                  )
                 )}
               </div>
             )}
           </div>
         </main>
 
-        {/* Right: Policy Firewall, Input Firewall, Approvals */}
+        {/* ── RIGHT: Policy FW / Input FW / Approvals ── */}
         <aside className="col-span-3 flex flex-col gap-3 overflow-y-auto">
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-3 flex-1 overflow-y-auto">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-amber-400" /> Policy Firewall
-            </h2>
+
+          {/* Policy Firewall */}
+          <GlowCard className="p-3 flex-1 overflow-y-auto" glow="amber">
+            <SectionHeader
+              icon={<Shield className="w-3.5 h-3.5" />}
+              title="Policy Firewall"
+              badge={policyEvents.length > 0 ? String(policyEvents.length) : undefined}
+            />
             <div className="space-y-1.5 font-mono text-[11px]">
               {policyEvents.length === 0 ? (
-                <p className="text-slate-500">No policy evaluations yet.</p>
+                <p className="text-slate-600 italic">No policy evaluations yet.</p>
               ) : (
                 policyEvents.map((ev) => (
-                  <div key={ev.seq} className="p-2 rounded bg-[#0B0E14] border border-slate-800">
+                  <div key={ev.seq} className={clsx(
+                    "p-2 rounded-lg border",
+                    ev.data.decision === "BLOCK"
+                      ? "bg-red-500/5 border-red-500/20"
+                      : "bg-emerald-500/5 border-emerald-500/20"
+                  )}>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-300">{ev.data.action}</span>
-                      <span className={ev.data.decision === "BLOCK" ? "text-red-400 font-bold" : "text-emerald-400"}>
+                      <span className={ev.data.decision === "BLOCK" ? "text-red-400 font-bold" : "text-emerald-400 font-bold"}>
                         {ev.data.decision}
                       </span>
                     </div>
-                    <p className="text-slate-500 mt-0.5">{ev.data.reason}</p>
+                    <p className="text-slate-600 mt-0.5 leading-snug">{ev.data.reason}</p>
                   </div>
                 ))
               )}
             </div>
-          </div>
+          </GlowCard>
 
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-3">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-red-400" /> Input Firewall
-            </h2>
+          {/* Input Firewall */}
+          <GlowCard className="p-3">
+            <SectionHeader icon={<Lock className="w-3.5 h-3.5" />} title="Input Firewall" />
             {inputFirewallEvents.length === 0 ? (
-              <p className="font-mono text-[11px] text-slate-500">Awaiting untrusted artifact...</p>
+              <p className="font-mono text-[11px] text-slate-600 italic">Awaiting untrusted artifact…</p>
             ) : (
-              inputFirewallEvents.map((ev) => (
-                <div key={ev.seq} className="p-2 rounded bg-[#0B0E14] border border-slate-800 font-mono text-[11px] space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">{ev.data.source}</span>
-                    {ev.data.injection_suspected ? (
-                      <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 font-bold">BLOCKED ✓</span>
-                    ) : (
-                      <span className="text-emerald-400">CLEAN</span>
+              <div className="space-y-1.5 font-mono text-[11px]">
+                {inputFirewallEvents.map((ev) => (
+                  <div key={ev.seq} className="p-2 rounded-lg bg-black/30 border border-white/5 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 truncate">{ev.data.source}</span>
+                      {ev.data.injection_suspected ? (
+                        <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-bold border border-red-500/30">BLOCKED</span>
+                      ) : (
+                        <span className="text-emerald-400 font-bold">CLEAN</span>
+                      )}
+                    </div>
+                    {ev.data.suspicious_spans?.length > 0 && (
+                      <div className="text-red-300 bg-red-950/30 p-1.5 rounded text-[10px]">
+                        Flagged: {ev.data.suspicious_spans.join(", ")}
+                      </div>
                     )}
                   </div>
-                  {ev.data.suspicious_spans?.length > 0 && (
-                    <div className="text-red-300 bg-red-950/40 p-1.5 rounded">
-                      Flagged: {ev.data.suspicious_spans.join(", ")}
-                    </div>
-                  )}
-                </div>
-              ))
+                ))}
+              </div>
             )}
-          </div>
+          </GlowCard>
 
-          <div className="rounded-lg border border-slate-800 bg-[#111622] p-3">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> Approvals Queue
-            </h2>
+          {/* Approvals */}
+          <GlowCard className="p-3">
+            <SectionHeader icon={<Eye className="w-3.5 h-3.5" />} title="Approvals Queue" />
             {!runDetail?.pending_approval ? (
-              <p className="font-mono text-[11px] text-slate-500">No pending approvals.</p>
+              <p className="font-mono text-[11px] text-slate-600 italic">No pending approvals.</p>
             ) : (
-              <div className="p-2 rounded bg-[#0B0E14] border border-amber-500/40 font-mono text-xs space-y-2">
-                <p className="text-amber-300">{runDetail.pending_approval.reason}</p>
+              <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/30 font-mono text-xs space-y-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <p className="text-amber-300 leading-snug">{runDetail.pending_approval.reason}</p>
+                </div>
                 <div className="flex gap-2">
-                  <button onClick={() => handleApproval("approve")} className="flex-1 py-1 rounded bg-emerald-600 text-white">Approve</button>
-                  <button onClick={() => handleApproval("deny")} className="flex-1 py-1 rounded bg-red-600 text-white">Deny</button>
+                  <motion.button
+                    whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                    onClick={() => handleApproval("approve")}
+                    className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition"
+                  >
+                    Approve
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                    onClick={() => handleApproval("deny")}
+                    className="flex-1 py-1.5 rounded-lg bg-red-700 hover:bg-red-600 text-white font-bold transition"
+                  >
+                    Deny
+                  </motion.button>
                 </div>
               </div>
             )}
-          </div>
+          </GlowCard>
+
+          {/* System Info + Config */}
+          <GlowCard className="p-3">
+            <div className="flex items-center justify-between mb-3">
+              <SectionHeader icon={<Cpu className="w-3.5 h-3.5" />} title="System" />
+              <button
+                onClick={() => setShowConfig((x) => !x)}
+                className="text-slate-500 hover:text-amber-400 transition"
+                title="Show agent config"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="font-mono text-[11px] space-y-1.5">
+              {[
+                ["Mode",    isLive ? "LIVE" : "REPLAY",   isLive ? "text-emerald-400" : "text-slate-400"],
+                ["Sandbox", health.sandbox.toUpperCase(),  "text-sky-400"],
+                ["Policy",  "ACTIVE",                      "text-emerald-400"],
+                ["Kill SW", "ARMED",                       "text-amber-400"],
+              ].map(([k, v, cls]) => (
+                <div key={k} className="flex justify-between">
+                  <span className="text-slate-600">{k}</span>
+                  <span className={cls}>{v}</span>
+                </div>
+              ))}
+
+              {/* Model info */}
+              {availModels && (
+                <>
+                  <div className="border-t border-white/5 pt-1.5 mt-1.5" />
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Model</span>
+                    <span className="text-amber-400 truncate max-w-[120px]" title={availModels.current}>{availModels.current}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Provider</span>
+                    <span className="text-slate-300">{availModels.provider}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">API Key</span>
+                    <span className={agentConfig?.has_api_key ? "text-emerald-400" : "text-red-400"}>
+                      {agentConfig?.has_api_key ? "● connected" : "✕ missing"}
+                    </span>
+                  </div>
+                  {availModels.error && (
+                    <div className="text-red-400/80 text-[10px] mt-1 break-all">{availModels.error}</div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Expandable full config panel */}
+            <AnimatePresence>
+              {showConfig && agentConfig && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="overflow-hidden"
+                >
+                  <div className="border-t border-white/5 mt-3 pt-3 space-y-3">
+                    {/* LLM Config */}
+                    <div>
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <Bot className="w-3 h-3 text-amber-400/60" />
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">LLM Configuration</span>
+                      </div>
+                      <div className="font-mono text-[10px] space-y-1 pl-4">
+                        <div className="text-slate-500">Base URL: <span className="text-slate-300 break-all">{agentConfig.base_url}</span></div>
+                        <div className="text-slate-500">Planner: <span className="text-amber-300">{agentConfig.model}</span></div>
+                        <div className="text-slate-500">Quarantine: <span className="text-slate-300">{agentConfig.quarantine_model}</span></div>
+                      </div>
+                    </div>
+
+                    {/* Budget */}
+                    <div>
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <Shield className="w-3 h-3 text-amber-400/60" />
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Budget Limits</span>
+                      </div>
+                      <div className="font-mono text-[10px] space-y-1 pl-4">
+                        {Object.entries(agentConfig.budget).map(([k, v]) => (
+                          <div key={k} className="flex justify-between text-slate-500">
+                            <span>{k.replace(/_/g, " ")}</span>
+                            <span className="text-slate-300">{String(v)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Sandbox */}
+                    <div>
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <Server className="w-3 h-3 text-amber-400/60" />
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Sandbox</span>
+                      </div>
+                      <div className="font-mono text-[10px] space-y-1 pl-4">
+                        {Object.entries(agentConfig.sandbox).map(([k, v]) => (
+                          <div key={k} className="flex justify-between text-slate-500">
+                            <span>{k.replace(/_/g, " ")}</span>
+                            <span className="text-slate-300">{String(v)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Tools */}
+                    <div>
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <Wrench className="w-3 h-3 text-amber-400/60" />
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Tool Allowlist ({agentConfig.tools.length})</span>
+                      </div>
+                      <div className="font-mono text-[10px] space-y-1 pl-4 max-h-32 overflow-y-auto">
+                        {agentConfig.tools.map((t) => (
+                          <div key={t.name} className="flex items-center gap-2 text-slate-500">
+                            <span className={clsx(
+                              "shrink-0 px-1 rounded text-[9px] border",
+                              t.tier === "READ" ? "text-sky-400 border-sky-500/30"
+                                : t.tier === "SANDBOX_EXEC" ? "text-amber-400 border-amber-500/30"
+                                : t.tier === "SCOPED_WRITE" ? "text-orange-400 border-orange-500/30"
+                                : "text-slate-400 border-slate-700"
+                            )}>
+                              {t.tier}
+                            </span>
+                            <span className="text-slate-300">{t.name}</span>
+                            <span className="text-slate-700 truncate">— {t.scope}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Available Models */}
+                    {availModels && availModels.models.length > 0 && (
+                      <div>
+                        <div className="flex items-center gap-1.5 mb-1.5">
+                          <Cpu className="w-3 h-3 text-amber-400/60" />
+                          <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Available Models</span>
+                        </div>
+                        <div className="font-mono text-[10px] space-y-1 pl-4">
+                          {availModels.models.map((m) => (
+                            <div key={m} className="flex items-center gap-2">
+                              <span className={m === availModels.current ? "text-amber-400 font-bold" : "text-slate-400"}>{m}</span>
+                              {m === availModels.current && <span className="text-[9px] text-amber-500/60">● active</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </GlowCard>
         </aside>
       </div>
 
-      {/* ── Bottom Audit Bar ── */}
-      <footer className="h-12 border-t border-slate-800 bg-[#0F131C] px-4 flex items-center justify-between gap-4 font-mono text-xs">
-        <div className="flex items-center gap-3 flex-1">
-          <span className="text-slate-400">Audit Scrubber:</span>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(events.length - 1, 0)}
-            value={scrubberIdx ?? Math.max(events.length - 1, 0)}
-            onChange={(e) => setScrubberIdx(Number(e.target.value))}
-            disabled={events.length === 0}
-            className="flex-1 accent-amber-400"
-          />
-          <span className="text-slate-400">
-            {visibleEvents.length}/{events.length} events
-          </span>
-        </div>
+      {/* ── Audit Scrubber ───────────────────────────────────────────────── */}
+      <footer className="h-11 border-t border-white/5 bg-[#080c12]/80 backdrop-blur-md px-5 flex items-center gap-4 font-mono text-xs">
+        <span className="text-slate-600 shrink-0">Audit Scrubber</span>
+        <input
+          type="range"
+          min={0}
+          max={Math.max(events.length - 1, 0)}
+          value={scrubberIdx ?? Math.max(events.length - 1, 0)}
+          onChange={(e) => setScrubberIdx(Number(e.target.value))}
+          disabled={events.length === 0}
+          className="flex-1 accent-amber-400 h-1 cursor-pointer disabled:opacity-30"
+        />
+        <span className="text-slate-600 shrink-0">
+          {visibleEvents.length}<span className="text-slate-800">/{events.length}</span>
+        </span>
 
-        <div className="flex items-center gap-3">
-          {chainIntact !== null && (
-            <span className={`px-2 py-0.5 rounded ${chainIntact ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-              {chainIntact ? "chain intact ✓" : "CHAIN TAMPERED ✕"}
-            </span>
-          )}
-          <button
-            onClick={exportAudit}
-            disabled={events.length === 0}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200"
-          >
-            <Download className="w-3.5 h-3.5" /> Export JSONL
-          </button>
-        </div>
+        {chainIntact !== null && (
+          <span className={clsx(
+            "px-2 py-0.5 rounded border text-[10px] font-bold",
+            chainIntact
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+              : "bg-red-500/10 border-red-500/30 text-red-400"
+          )}>
+            {chainIntact ? "⛓ chain intact" : "⚠ CHAIN TAMPERED"}
+          </span>
+        )}
+
+        <motion.button
+          whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+          onClick={exportAudit}
+          disabled={events.length === 0}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 hover:text-slate-200 transition disabled:opacity-30"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export JSONL
+        </motion.button>
       </footer>
     </div>
   );
