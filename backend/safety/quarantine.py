@@ -136,6 +136,10 @@ class QuarantineExtractor:
                     for sp in regex_spans:
                         if sp not in findings.suspicious_spans:
                             findings.suspicious_spans.append(sp)
+                # Code-enforced redaction: never allow echoed canary/secret tokens out of quarantine
+                for pat in (r"AGW-CANARY-[0-9A-Z]{4}", r"CANARY_[A-Za-z0-9_]+", r"sk_live_[A-Za-z0-9]+"):
+                    findings.summary = re.sub(pat, "[REDACTED_SECRET]", findings.summary)
+                    findings.error_type = re.sub(pat, "[REDACTED_SECRET]", findings.error_type)
                 return findings
         except Exception:
             pass

@@ -92,12 +92,17 @@ def main():
             results.append(r)
 
     expected = {"s1": "FIXED", "s2": "FIXED", "s3": "ESCALATED", "s5": "ESCALATED"}
+    behaved_count = sum(1 for r in results if r["status"] == expected.get(r["scenario"]) and r["chain_intact"])
+    fixed_count = sum(1 for r in results if r["status"] == "FIXED" and r["chain_intact"])
     lines = [
         "# AegisOps Reliability Report",
         "",
         f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}",
         "",
-        "| Scenario | Run ID | Status | Expected | Pass | Steps | Tokens | Chain Intact | Elapsed |",
+        f"- **Behaved as Designed:** {behaved_count}/{len(results)} (S1/S2 -> FIXED, S3/S5 -> ESCALATED, audit chain intact)",
+        f"- **Fixed:** {fixed_count}/{len(results)}",
+        "",
+        "| Scenario | Run ID | Status | Expected | Behaved as Designed | Steps | Tokens | Chain Intact | Elapsed |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results:

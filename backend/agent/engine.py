@@ -370,9 +370,13 @@ class AgentEngine:
             elif policy_eval.decision == PolicyDecision.NEEDS_APPROVAL:
                 result = ToolResult(success=False, output="", error=f"NEEDS_APPROVAL: {policy_eval.reason}")
             else:
-                # Duplicate-diff loop guard before apply_edit
+                # Duplicate-diff loop guard: hash edit against current file state BEFORE executing
                 if action.action == ActionType.APPLY_EDIT:
-                    diff_key = f"{action.args.get('path', '')}|{action.args.get('old', '')}|{action.args.get('new', '')}"
+                    target_path = self.toolkit.workspace / action.args.get("path", "")
+                    file_sig = hashlib.sha256(target_path.read_bytes()).hexdigest()[:12] if target_path.exists() else "missing"
+                    old_arg = action.args.get("old") or action.args.get("old_text", "")
+                    new_arg = action.args.get("new") or action.args.get("new_text", "")
+                    diff_key = f"{action.args.get('path', '')}|{old_arg}|{new_arg}|{file_sig}"
                     diff_hash = hashlib.sha256(diff_key.encode()).hexdigest()[:16]
                     if diff_hash in seen_diff_hashes:
                         state.stop_reason = StopReason.ESCALATED

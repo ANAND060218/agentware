@@ -1,12 +1,8 @@
-# Force LF line endings everywhere (Windows host + Docker/WSL execution)
 * text=auto eol=lf
-
-# Binary assets — do not convert
-*.webp binary
-*.png binary
-*.ico binary
-*.jpg binary
-*.jpeg binary
-*.gif binary
-*.woff binary
-*.woff2 binary
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

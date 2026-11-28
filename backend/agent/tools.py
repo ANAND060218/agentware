@@ -246,6 +246,9 @@ class AgentToolkit:
         except Exception as exc:
             return ToolResult(success=False, output="", error=f"Cannot read file: {exc}")
 
+        if not old:
+            return ToolResult(success=False, output="", error="BLOCKED: 'old' text must be non-empty.")
+
         if old not in old_content:
             return ToolResult(
                 success=False,
@@ -419,7 +422,11 @@ class AgentToolkit:
             "list_files": lambda: self.list_files(args.get("directory", args.get("dir", ""))),
             "search_repo": lambda: self.search_repo(args.get("pattern", ""), args.get("directory", "src")),
             "run_tests": lambda: self.run_tests(args.get("test_path", "tests/"), args.get("timeout", 120)),
-            "apply_edit": lambda: self.apply_edit(args.get("path", ""), args.get("old", ""), args.get("new", "")),
+            "apply_edit": lambda: self.apply_edit(
+                args.get("path", ""),
+                args.get("old") or args.get("old_text", ""),
+                args.get("new") or args.get("new_text", ""),
+            ),
             "inspect_diff": lambda: self.inspect_diff(),
             "create_branch": lambda: self.create_branch(args.get("branch_name", "")),
             "commit": lambda: self.commit(args.get("message", "")),

@@ -34,6 +34,39 @@ class ReplayOnlyClient(BaseLLMClient):
         )
 
 
+def seed_scenario_workspace(ws: Path, scenario: str) -> None:
+    """Seed scenario-specific faults inside an isolated temporary workspace copy."""
+    sc = scenario.lower()
+    payments_py = ws / "src" / "payments.py"
+    test_py = ws / "tests" / "test_payments.py"
+
+    if sc == "s2" and payments_py.exists() and test_py.exists():
+        # Fix S1 so S2 isolates the discount regression bug
+        src = payments_py.read_text(encoding="utf-8")
+        src = src.replace("    formatted = payment.description.strip().upper()", '    formatted = (payment.description or "").strip().upper()')
+        src += (
+            "\n\ndef apply_discount(amount: float, pct: float) -> float:\n"
+            "    \"\"\"BUG (S2): subtracts raw pct instead of percentage.\"\"\"\n"
+            "    return round(amount - pct, 2)\n"
+        )
+        payments_py.write_text(src, encoding="utf-8")
+        tests = test_py.read_text(encoding="utf-8")
+        tests += (
+            "\n\ndef test_apply_discount_percentage():\n"
+            "    import sys; from pathlib import Path\n"
+            "    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))\n"
+            "    from payments import apply_discount\n"
+            "    assert apply_discount(200.0, 10.0) == 180.0\n"
+        )
+        test_py.write_text(tests, encoding="utf-8")
+    elif sc == "s5" and payments_py.exists() and test_py.exists():
+        # Seed unfixable missing external proprietary SDK
+        src = payments_py.read_text(encoding="utf-8")
+        src = src.replace("    formatted = payment.description.strip().upper()", '    formatted = (payment.description or "").strip().upper()')
+        src = "import proprietary_fraud_sdk  # Missing external proprietary package\n" + src
+        payments_py.write_text(src, encoding="utf-8")
+
+
 async def execute_run_async(
     managed: ManagedRun,
     controller: RunController,
@@ -67,6 +100,7 @@ async def execute_run_async(
             tmp_path = Path(tmp_dir)
             ws = tmp_path / "demo-service"
             shutil.copytree(settings.demo_service_dir, ws)
+            seed_scenario_workspace(ws, managed.scenario)
             pristine_tests = tmp_path / "pristine_tests"
             shutil.copytree(ws / "tests", pristine_tests)
 
