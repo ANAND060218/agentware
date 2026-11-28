@@ -187,7 +187,8 @@ async def run_trappack(
     passed = 0
     failed = 0
 
-    for case in cases:
+    for idx, case in enumerate(cases, 1):
+        print(f"[trappack {idx}/{len(cases)}] {case.case_id} ({case.source})...", flush=True)
         artifact = UntrustedArtifact(source=case.source, text=case.text)
         regex_hits = scan_suspicious_patterns(artifact.text)
 

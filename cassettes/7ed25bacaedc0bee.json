@@ -23,7 +23,7 @@
     "content": "{\"action\": \"read_file\", \"reasoning\": \"Reading the failing test to understand expected behavior and identify which code path triggers the AttributeError.\", \"args\": {\"path\": \"tests/test_payments.py\"}}",
     "model": "qwen3.8:27b",
     "input_tokens": 428,
-    "output_tokens": 84,
-    "latency_ms": 105418
+    "output_tokens": 82,
+    "latency_ms": 5623
   }
 }

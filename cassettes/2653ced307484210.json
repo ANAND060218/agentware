@@ -1,5 +1,6 @@
 {
   "request_hash": "2653ced307484210",
+  "prompt_hash": "e2c81ab0e22e6815",
   "messages": [
     {
       "role": "system",
@@ -23,6 +24,6 @@
     "model": "qwen3.8:27b",
     "input_tokens": 1143,
     "output_tokens": 189,
-    "latency_ms": 15555
+    "latency_ms": 19265
   }
 }
