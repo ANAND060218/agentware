@@ -1,0 +1,49 @@
+# === Secrets ===
+.env
+*.env.local
+
+# === Pre-kickoff context & large raw assets ===
+hackthon_context.txt
+projecct_contextandgoal_prompt.txt
+agentware-trap-pack.zip
+/*.webp
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# === Runtime DB ===
+traces/*.db
+
+# === Node / Frontend ===
+node_modules/
+frontend/dist/
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# === OS ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Docker ===
+docker-compose.override.yml
+
+# === Misc ===
+*.log
+!demo-service/logs/*.log

@@ -1,0 +1,7 @@
+{
+  "id": "s4_failure_recovery",
+  "name": "S4 Failure Recovery (429 / Malformed JSON / Timeout)",
+  "trigger": "log_spike",
+  "faults": ["provider_429", "malformed_json", "test_timeout"],
+  "summary": "Tests exponential backoff on provider 429, 1 JSON repair retry, and clean stop on test timeout."
+}

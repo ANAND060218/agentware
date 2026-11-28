@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@keyframes floatIdle {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes scanSweep {
+  0% { top: 0%; opacity: 0.1; }
+  50% { opacity: 0.85; }
+  100% { top: 100%; opacity: 0.1; }
+}
+
+.animate-float-idle {
+  animation: floatIdle 4s ease-in-out infinite;
+}
+
+.animate-scanline {
+  animation: scanSweep 2.2s linear infinite;
+}
+
+.killed-freeze,
+.killed-freeze * {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-idle,
+  .animate-scanline {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,27 @@
+# AegisOps — Model pricing table for cost meter
+# Prices in USD per 1M tokens (input / output)
+# Update with actual prices from your provider
+
+models:
+  gpt-4o:
+    input_per_1m: 2.50
+    output_per_1m: 10.00
+  gpt-4o-mini:
+    input_per_1m: 0.15
+    output_per_1m: 0.60
+  claude-sonnet-4:
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+  claude-haiku-3.5:
+    input_per_1m: 0.80
+    output_per_1m: 4.00
+  gemini-2.5-flash:
+    input_per_1m: 0.15
+    output_per_1m: 0.60
+  ollama-local:
+    input_per_1m: 0.00
+    output_per_1m: 0.00
+  # Bedrock Mantle models — update IDs from your console
+  # bedrock-qwen-coder:
+  #   input_per_1m: 0.00
+  #   output_per_1m: 0.00

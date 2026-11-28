@@ -1,0 +1,7 @@
+{
+  "id": "s2_discount_regression",
+  "name": "S2 Discount Regression",
+  "trigger": "ci_failed",
+  "error_log": "FAILED tests/test_discounts.py::test_vip_discount - AssertionError: expected 80.0, got 120.0",
+  "summary": "CI regression: VIP discount calculation adds instead of subtracting discount percentage."
+}

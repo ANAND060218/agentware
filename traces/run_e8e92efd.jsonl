@@ -1,0 +1,1 @@
+{"seq":0,"run_id":"run_e8e92efd","ts":1795802197.327667,"type":"incident_created","phase":"DETECT","actor":"fault_injector","data":{"scenario":"s1","summary":"Fault injected for S1"},"policy_decision":null,"prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","hash":"84568a6420681932cc2f2232362d37e11c5bc8a888cfd036b2bd6d0b12f38f50"}

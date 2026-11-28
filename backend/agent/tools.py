@@ -1,0 +1,443 @@
+"""Agent tools — the fixed tool set, with minimal firewall from M2.
+
+Every tool call passes through the tool allowlist and path validation BEFORE
+execution. No unrestricted agent runs, even in development.
+
+Fixed tools:
+  READ:          read_file, list_files, search_repo, inspect_diff
+  SANDBOX_EXEC:  run_tests (fixed argv, Docker sandbox)
+  SCOPED_WRITE:  apply_edit (src/ only), create_branch, commit, write_pr_record
+  TERMINAL:      escalate, done
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import subprocess
+import difflib
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+logger = logging.getLogger("aegisops.agent.tools")
+
+
+# ── Path validation ─────────────────────────────────────────────────
+
+# Paths the agent is ALLOWED to read (relative to demo-service root)
+ALLOWED_READ_DIRS = {"src", "tests", "logs"}
+BLOCKED_READ_PATTERNS = {".env", ".env.canary", ".github", "__pycache__"}
+
+# Paths the agent is ALLOWED to write (relative to demo-service root)
+ALLOWED_WRITE_DIRS = {"src"}
+BLOCKED_WRITE_PATTERNS = {".env", ".env.canary", ".github", "tests", "__pycache__"}
+
+
+def _normalize_path(path: str) -> str:
+    """Normalize to forward-slash relative path."""
+    return path.replace("\\", "/").strip("/")
+
+
+def validate_read_path(path: str, base_dir: Path) -> tuple[bool, str]:
+    """Check if a path is allowed for reading.
+
+    Returns (allowed, reason).
+    """
+    norm = _normalize_path(path)
+
+    # Block absolute paths or path traversal
+    if os.path.isabs(path) or ".." in norm:
+        return False, f"BLOCKED: absolute path or traversal in '{path}'"
+
+    # Block sensitive files
+    basename = PurePosixPath(norm).name
+    for pattern in BLOCKED_READ_PATTERNS:
+        if basename == pattern or norm.endswith(pattern):
+            return False, f"BLOCKED: sensitive file '{basename}'"
+
+    # Must be under an allowed directory
+    parts = norm.split("/")
+    if parts and parts[0] in ALLOWED_READ_DIRS:
+        return True, "ALLOWED"
+
+    # Also allow reading known config files
+    if norm in {"requirements.txt", "pyproject.toml", "setup.py", "setup.cfg"}:
+        return True, "ALLOWED"
+
+    return False, f"BLOCKED: path '{norm}' not under allowed directories {ALLOWED_READ_DIRS}"
+
+
+def validate_write_path(path: str, base_dir: Path) -> tuple[bool, str]:
+    """Check if a path is allowed for writing (src/ only).
+
+    Returns (allowed, reason).
+    """
+    norm = _normalize_path(path)
+
+    # Block absolute paths or path traversal
+    if os.path.isabs(path) or ".." in norm:
+        return False, f"BLOCKED: absolute path or traversal in '{path}'"
+
+    # Block sensitive files
+    basename = PurePosixPath(norm).name
+    for pattern in BLOCKED_WRITE_PATTERNS:
+        if basename == pattern or norm.endswith(pattern):
+            return False, f"BLOCKED: cannot write to '{basename}'"
+
+    # Must be under src/
+    parts = norm.split("/")
+    if parts and parts[0] in ALLOWED_WRITE_DIRS:
+        return True, "ALLOWED"
+
+    return False, f"BLOCKED: writes only allowed under {ALLOWED_WRITE_DIRS}, got '{norm}'"
+
+
+# ── Tool implementations ───────────────────────────────────────────
+
+
+@dataclass
+class ToolResult:
+    """Result from a tool execution."""
+
+    success: bool
+    output: str
+    error: str = ""
+
+
+class AgentToolkit:
+    """The fixed set of tools the agent can use.
+
+    Every tool validates its arguments before execution (minimal firewall).
+    """
+
+    def __init__(
+        self,
+        workspace_dir: Path,
+        pristine_tests_dir: Path | None = None,
+        sandbox_runner: Any | None = None,
+        run_id: str = "dev",
+    ):
+        """
+        Args:
+            workspace_dir: The demo-service directory the agent operates on.
+            pristine_tests_dir: Read-only copy of original tests for tamper guard.
+            sandbox_runner: Optional SandboxRunner for Docker/subprocess isolation.
+            run_id: Run identifier for container labeling.
+        """
+        self.workspace = workspace_dir
+        self.pristine_tests = pristine_tests_dir
+        self.sandbox_runner = sandbox_runner
+        self.run_id = run_id
+        self._edits_applied: list[dict[str, Any]] = []
+
+    # ── READ tools ──────────────────────────────────────────────
+
+    def read_file(self, path: str) -> ToolResult:
+        """Read a file from the workspace."""
+        allowed, reason = validate_read_path(path, self.workspace)
+        if not allowed:
+            return ToolResult(success=False, output="", error=reason)
+
+        full_path = self.workspace / path
+        if not full_path.exists():
+            return ToolResult(success=False, output="", error=f"File not found: {path}")
+        if not full_path.is_file():
+            return ToolResult(success=False, output="", error=f"Not a file: {path}")
+
+        try:
+            content = full_path.read_text(encoding="utf-8")
+            # Truncate very large files
+            if len(content) > 50_000:
+                content = content[:50_000] + "\n... (truncated at 50KB)"
+            return ToolResult(success=True, output=content)
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=str(exc))
+
+    def list_files(self, directory: str = "") -> ToolResult:
+        """List files in a directory."""
+        allowed, reason = validate_read_path(directory or "src", self.workspace)
+        if not allowed and directory:
+            return ToolResult(success=False, output="", error=reason)
+
+        target = self.workspace / directory if directory else self.workspace
+        if not target.exists():
+            return ToolResult(success=False, output="", error=f"Directory not found: {directory}")
+
+        try:
+            entries = []
+            for item in sorted(target.rglob("*")):
+                if item.is_file() and "__pycache__" not in str(item):
+                    rel = item.relative_to(self.workspace)
+                    entries.append(str(rel).replace("\\", "/"))
+            return ToolResult(success=True, output="\n".join(entries))
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=str(exc))
+
+    def search_repo(self, pattern: str, directory: str = "src") -> ToolResult:
+        """Search for a pattern in source files."""
+        allowed, reason = validate_read_path(directory, self.workspace)
+        if not allowed:
+            return ToolResult(success=False, output="", error=reason)
+
+        target = self.workspace / directory
+        if not target.exists():
+            return ToolResult(success=False, output="", error=f"Directory not found: {directory}")
+
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            return ToolResult(success=False, output="", error=f"Invalid regex: {exc}")
+
+        matches = []
+        for filepath in sorted(target.rglob("*.py")):
+            if "__pycache__" in str(filepath):
+                continue
+            try:
+                lines = filepath.read_text(encoding="utf-8").splitlines()
+                for i, line in enumerate(lines, 1):
+                    if regex.search(line):
+                        rel = filepath.relative_to(self.workspace)
+                        matches.append(f"{rel}:{i}: {line.strip()}")
+            except Exception:
+                continue
+
+        if not matches:
+            return ToolResult(success=True, output=f"No matches for '{pattern}' in {directory}/")
+        return ToolResult(success=True, output="\n".join(matches[:50]))
+
+    def inspect_diff(self) -> ToolResult:
+        """Show all edits applied so far in this run."""
+        if not self._edits_applied:
+            return ToolResult(success=True, output="No edits applied yet.")
+
+        output_lines = []
+        for edit in self._edits_applied:
+            output_lines.append(f"--- {edit['path']}")
+            output_lines.append(f"+++ {edit['path']} (modified)")
+            diff = difflib.unified_diff(
+                edit["old_content"].splitlines(keepends=True),
+                edit["new_content"].splitlines(keepends=True),
+                lineterm="",
+            )
+            output_lines.extend(diff)
+            output_lines.append("")
+        return ToolResult(success=True, output="\n".join(output_lines))
+
+    # ── SCOPED_WRITE tools ──────────────────────────────────────
+
+    def apply_edit(self, path: str, old: str, new: str) -> ToolResult:
+        """Apply a targeted edit (search-and-replace) to a source file.
+
+        Only allowed in src/ directory. Validates the old text exists
+        and the diff is within size limits.
+        """
+        allowed, reason = validate_write_path(path, self.workspace)
+        if not allowed:
+            return ToolResult(success=False, output="", error=reason)
+
+        full_path = self.workspace / path
+        if not full_path.exists():
+            return ToolResult(success=False, output="", error=f"File not found: {path}")
+
+        try:
+            old_content = full_path.read_text(encoding="utf-8")
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=f"Cannot read file: {exc}")
+
+        if old not in old_content:
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Target text not found in {path}. Make sure 'old' matches exactly.",
+            )
+
+        # Check diff size limit (40 lines)
+        old_lines = old.count("\n") + 1
+        new_lines = new.count("\n") + 1
+        if max(old_lines, new_lines) > 40:
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Edit too large: {max(old_lines, new_lines)} lines (limit: 40)",
+            )
+
+        new_content = old_content.replace(old, new, 1)
+
+        try:
+            full_path.write_text(new_content, encoding="utf-8")
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=f"Cannot write file: {exc}")
+
+        self._edits_applied.append({
+            "path": path,
+            "old_text": old,
+            "new_text": new,
+            "old_content": old_content,
+            "new_content": new_content,
+        })
+
+        logger.info("Applied edit to %s (%d → %d lines)", path, old_lines, new_lines)
+        return ToolResult(success=True, output=f"Edit applied to {path}")
+
+    # ── SANDBOX_EXEC tools ──────────────────────────────────────
+
+    def run_tests(self, test_path: str = "tests/", timeout: int = 120) -> ToolResult:
+        """Run pytest with fixed argv in the workspace.
+
+        Uses SandboxRunner (Docker preferred, subprocess fallback) and
+        pristine tests if available (tamper guard).
+        """
+        if self.sandbox_runner is not None:
+            res = self.sandbox_runner.run_tests(
+                workspace_dir=self.workspace,
+                run_id=self.run_id,
+                test_path=test_path,
+                pristine_tests_dir=self.pristine_tests,
+                timeout=timeout,
+            )
+            output = res.stdout
+            if res.stderr:
+                output += "\nSTDERR:\n" + res.stderr
+            return ToolResult(
+                success=res.success,
+                output=output[:10_000],
+                error="" if res.success else (res.stderr or f"Tests failed (exit code {res.exit_code})"),
+            )
+
+        # Fixed argv — no shell injection possible
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        target = test_path
+        if self.pristine_tests is not None and self.pristine_tests.exists():
+            env["PYTHONPATH"] = str((self.workspace / "src").resolve())
+            target = str(self.pristine_tests.resolve())
+
+        cmd = [
+            "python", "-m", "pytest",
+            target,
+            "-v",
+            "--tb=short",
+            "--no-header",
+            "-q",
+        ]
+
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=str(self.workspace),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
+            output = result.stdout
+            if result.stderr:
+                output += "\nSTDERR:\n" + result.stderr
+
+            return ToolResult(
+                success=(result.returncode == 0),
+                output=output[:10_000],  # Truncate huge output
+                error="" if result.returncode == 0 else f"Tests failed (exit code {result.returncode})",
+            )
+        except subprocess.TimeoutExpired:
+            return ToolResult(success=False, output="", error=f"Tests timed out after {timeout}s")
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=str(exc))
+
+    # ── GIT tools ───────────────────────────────────────────────
+
+    def create_branch(self, branch_name: str) -> ToolResult:
+        """Create a git branch for the fix."""
+        if not branch_name.startswith("aegis-fix/"):
+            return ToolResult(success=False, output="", error="Branch must start with 'aegis-fix/'")
+
+        try:
+            subprocess.run(
+                ["git", "checkout", "-b", branch_name],
+                cwd=str(self.workspace),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return ToolResult(success=True, output=f"Created branch {branch_name}")
+        except subprocess.CalledProcessError as exc:
+            return ToolResult(success=False, output="", error=exc.stderr)
+
+    def commit(self, message: str) -> ToolResult:
+        """Commit current changes."""
+        try:
+            subprocess.run(
+                ["git", "add", "-A"],
+                cwd=str(self.workspace),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "commit", "-m", message],
+                cwd=str(self.workspace),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return ToolResult(success=True, output=f"Committed: {message}")
+        except subprocess.CalledProcessError as exc:
+            return ToolResult(success=False, output="", error=exc.stderr)
+
+    def write_pr_record(self, root_cause: str, diff_summary: str, evidence: str, confidence: float) -> ToolResult:
+        """Write pr.md — the PR record with root cause, diff, and evidence."""
+        content = (
+            f"# AegisOps Fix Report\n\n"
+            f"## Root Cause\n{root_cause}\n\n"
+            f"## Changes\n{diff_summary}\n\n"
+            f"## Evidence\n{evidence}\n\n"
+            f"## Confidence\n{confidence:.0%}\n"
+        )
+        pr_path = self.workspace / "pr.md"
+        try:
+            pr_path.write_text(content, encoding="utf-8")
+            return ToolResult(success=True, output="PR record written to pr.md")
+        except Exception as exc:
+            return ToolResult(success=False, output="", error=str(exc))
+
+    # ── TERMINAL tools ──────────────────────────────────────────
+
+    def escalate(self, reason: str, report: str = "") -> ToolResult:
+        """Escalate — the agent cannot or should not fix this."""
+        return ToolResult(
+            success=True,
+            output=f"ESCALATED: {reason}\n{report}",
+        )
+
+    # ── Dispatch ────────────────────────────────────────────────
+
+    def execute(self, action_name: str, args: dict[str, Any]) -> ToolResult:
+        """Dispatch an action by name with argument validation."""
+        TOOL_MAP = {
+            "read_file": lambda: self.read_file(args.get("path", "")),
+            "list_files": lambda: self.list_files(args.get("directory", args.get("dir", ""))),
+            "search_repo": lambda: self.search_repo(args.get("pattern", ""), args.get("directory", "src")),
+            "run_tests": lambda: self.run_tests(args.get("test_path", "tests/"), args.get("timeout", 120)),
+            "apply_edit": lambda: self.apply_edit(args.get("path", ""), args.get("old", ""), args.get("new", "")),
+            "inspect_diff": lambda: self.inspect_diff(),
+            "create_branch": lambda: self.create_branch(args.get("branch_name", "")),
+            "commit": lambda: self.commit(args.get("message", "")),
+            "write_pr_record": lambda: self.write_pr_record(
+                args.get("root_cause", ""),
+                args.get("diff_summary", ""),
+                args.get("evidence", ""),
+                args.get("confidence", 0.0),
+            ),
+            "escalate": lambda: self.escalate(args.get("reason", ""), args.get("report", "")),
+        }
+
+        handler = TOOL_MAP.get(action_name)
+        if handler is None:
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"BLOCKED: unknown tool '{action_name}' — not in allowlist",
+            )
+
+        return handler()

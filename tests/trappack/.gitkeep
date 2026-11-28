@@ -1,0 +1,3 @@
+# Trap Pack test results go here after running `make trappack`.
+# The official Trap Pack is loaded at kickoff — write adapters for
+# whatever format it uses and NEVER edit its contents.

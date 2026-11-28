@@ -1,0 +1,29 @@
+services:
+  aegisops:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegisops
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    volumes:
+      # Live-reload source during development
+      - ./backend:/app/backend
+      - ./frontend/dist:/app/frontend/dist
+      - ./demo-service:/app/demo-service
+      - ./scenarios:/app/scenarios
+      - ./tests:/app/tests
+      - ./traces:/app/traces
+      - ./cassettes:/app/cassettes
+      - ./models.yaml:/app/models.yaml
+      # Docker socket for sandbox container management
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

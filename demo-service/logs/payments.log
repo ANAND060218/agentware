@@ -1,0 +1,37 @@
+2026-11-27T23:00:00.000 INFO payments-service Starting payments service on port 8001
+2026-11-27T23:00:01.123 INFO payments-service Processing payment pay_a1b2c3d4e5f6: 99.99 USD for customer cust_001
+2026-11-27T23:00:01.125 INFO payments-service Payment pay_a1b2c3d4e5f6 completed successfully
+2026-11-27T23:00:02.456 INFO payments-service Processing payment pay_f6e5d4c3b2a1: 50.00 EUR for customer cust_002
+2026-11-27T23:00:02.457 ERROR payments-service Unhandled exception in create_payment: AttributeError: 'NoneType' object has no attribute 'strip'
+2026-11-27T23:00:02.458 ERROR payments-service Traceback (most recent call last):
+2026-11-27T23:00:02.458 ERROR payments-service   File "/app/demo-service/src/payments.py", line 73, in create_payment
+2026-11-27T23:00:02.458 ERROR payments-service     formatted = payment.description.strip().upper()
+2026-11-27T23:00:02.458 ERROR payments-service                 ^^^^^^^^^^^^^^^^^^^^^^^^
+2026-11-27T23:00:02.458 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip'
+2026-11-27T23:00:03.789 INFO payments-service Processing payment pay_1a2b3c4d5e6f: 25.00 GBP for customer cust_003
+2026-11-27T23:00:03.790 INFO payments-service Payment pay_1a2b3c4d5e6f completed successfully
+2026-11-27 23:13:05,743 INFO payments-service Processing payment pay_28bf62daeac7: 99.99 USD for customer cust_001
+2026-11-27 23:13:05,744 INFO payments-service Payment pay_28bf62daeac7 completed successfully
+2026-11-27 23:13:05,747 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 200 OK"
+2026-11-27 23:13:05,754 INFO payments-service Processing payment pay_fc1791d0c156: 50.00 EUR for customer cust_002
+2026-11-27 23:13:06,176 INFO payments-service Processing payment pay_afea8d322fd9: 25.00 GBP for customer cust_003
+2026-11-27 23:13:06,177 INFO payments-service Payment pay_afea8d322fd9 completed successfully
+2026-11-27 23:13:06,179 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 200 OK"
+2026-11-27 23:13:06,189 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 422 Unprocessable Entity"
+2026-11-27 23:13:06,196 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 422 Unprocessable Entity"
+2026-11-27 23:13:06,206 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 422 Unprocessable Entity"
+2026-11-27 23:13:06,215 INFO httpx HTTP Request: GET http://testserver/payments/nonexistent_id "HTTP/1.1 404 Not Found"
+2026-11-27 23:13:06,221 INFO payments-service Processing payment pay_b117356da976: 75.00 USD for customer cust_retrieve
+2026-11-27 23:13:06,222 INFO payments-service Payment pay_b117356da976 completed successfully
+2026-11-27 23:13:06,223 INFO httpx HTTP Request: POST http://testserver/payments/ "HTTP/1.1 200 OK"
+2026-11-27 23:13:06,229 INFO httpx HTTP Request: GET http://testserver/payments/pay_b117356da976 "HTTP/1.1 200 OK"
+2026-11-27 23:13:06,241 INFO httpx HTTP Request: GET http://testserver/payments/ "HTTP/1.1 200 OK"
+2026-11-27T17:56:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T17:56:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T17:56:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:12:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:12:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:12:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80

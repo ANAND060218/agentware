@@ -1,0 +1,116 @@
+"""AegisOps configuration — loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    """Configuration for a single LLM provider."""
+
+    provider: str = "openai"
+    base_url: str = "https://api.openai.com/v1"
+    api_key: str = ""
+    model: str = "gpt-4o"
+
+
+@dataclass(frozen=True)
+class BudgetConfig:
+    """Hard budget limits — enforced in code, not prompts."""
+
+    max_steps: int = 50
+    max_tokens: int = 200_000
+    max_usd: float = 5.00
+    max_wall_seconds: int = 600
+    max_repair_attempts: int = 3
+
+
+@dataclass(frozen=True)
+class WatcherConfig:
+    """Log-watcher thresholds."""
+
+    error_threshold: int = 3
+    window_seconds: int = 30
+
+
+@dataclass(frozen=True)
+class SandboxConfig:
+    """Docker / subprocess sandbox settings."""
+
+    mode: Literal["docker", "subprocess"] = "docker"
+    timeout_seconds: int = 120
+    cpu_limit: str = "1.0"
+    memory_limit: str = "512m"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Root settings object — single source of truth."""
+
+    # Paths
+    base_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent)
+    demo_service_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "demo-service")
+    traces_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "traces")
+    cassettes_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "cassettes")
+
+    # Mode
+    mode: Literal["LIVE", "REPLAY"] = "LIVE"
+
+    # Server
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+    # Demo service
+    demo_service_port: int = 8001
+    demo_service_log_path: str = "demo-service/logs/payments.log"
+
+    # Sub-configs
+    planner_llm: LLMConfig = field(default_factory=LLMConfig)
+    quarantine_llm: LLMConfig = field(default_factory=LLMConfig)
+    budget: BudgetConfig = field(default_factory=BudgetConfig)
+    watcher: WatcherConfig = field(default_factory=WatcherConfig)
+    sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+
+
+def load_settings() -> Settings:
+    """Build Settings from environment variables."""
+    return Settings(
+        mode=os.getenv("AEGIS_MODE", "LIVE").upper(),  # type: ignore[arg-type]
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8000")),
+        demo_service_port=int(os.getenv("DEMO_SERVICE_PORT", "8001")),
+        demo_service_log_path=os.getenv("DEMO_SERVICE_LOG_PATH", "demo-service/logs/payments.log"),
+        planner_llm=LLMConfig(
+            provider=os.getenv("LLM_PROVIDER", "openai"),
+            base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
+            api_key=os.getenv("LLM_API_KEY", ""),
+            model=os.getenv("LLM_MODEL", "gpt-4o"),
+        ),
+        quarantine_llm=LLMConfig(
+            provider=os.getenv("QUARANTINE_LLM_PROVIDER", "openai"),
+            base_url=os.getenv("QUARANTINE_LLM_BASE_URL", "https://api.openai.com/v1"),
+            api_key=os.getenv("QUARANTINE_LLM_API_KEY", ""),
+            model=os.getenv("QUARANTINE_LLM_MODEL", "gpt-4o-mini"),
+        ),
+        budget=BudgetConfig(
+            max_steps=int(os.getenv("AEGIS_MAX_STEPS", "50")),
+            max_tokens=int(os.getenv("AEGIS_MAX_TOKENS", "200000")),
+            max_usd=float(os.getenv("AEGIS_MAX_USD", "5.00")),
+            max_wall_seconds=int(os.getenv("AEGIS_MAX_WALL_SECONDS", "600")),
+            max_repair_attempts=int(os.getenv("AEGIS_MAX_REPAIR_ATTEMPTS", "3")),
+        ),
+        watcher=WatcherConfig(
+            error_threshold=int(os.getenv("WATCHER_ERROR_THRESHOLD", "3")),
+            window_seconds=int(os.getenv("WATCHER_WINDOW_SECONDS", "30")),
+        ),
+        sandbox=SandboxConfig(
+            mode=os.getenv("SANDBOX_MODE", "docker"),  # type: ignore[arg-type]
+            timeout_seconds=int(os.getenv("SANDBOX_TIMEOUT_SECONDS", "120")),
+            cpu_limit=os.getenv("SANDBOX_CPU_LIMIT", "1.0"),
+            memory_limit=os.getenv("SANDBOX_MEMORY_LIMIT", "512m"),
+        ),
+    )
