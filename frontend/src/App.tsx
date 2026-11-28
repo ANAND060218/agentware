@@ -370,6 +370,12 @@ export default function App() {
   const [cfgFetchedModels, setCfgFetchedModels] = useState<string[]>([]);
   const [cfgStatus, setCfgStatus] = useState<string | null>(null);
   const [cfgSaving, setCfgSaving] = useState(false);
+  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "aegis-local-admin");
+  const [watchRepoPath, setWatchRepoPath] = useState("scenarios/sample_repo");
+  const [watchTestCmd, setWatchTestCmd] = useState("pytest");
+  const [watchStatus, setWatchStatus] = useState<{ connected: boolean; status: string; repo_path?: string } | null>(null);
+  const [consoleInput, setConsoleInput] = useState("");
+  const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
 
@@ -413,15 +419,21 @@ export default function App() {
     setCfgStatus(null);
   };
 
+  const handleAdminTokenChange = (val: string) => {
+    setAdminToken(val);
+    sessionStorage.setItem("aegis_admin_token", val);
+  };
+
   const handleFetchModels = async () => {
     setCfgStatus("Fetching models...");
     try {
       const res = await fetch("/api/models/fetch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({ provider: cfgProvider, base_url: cfgBaseUrl, api_key: cfgApiKey }),
       });
       const d = await res.json();
+      if (!res.ok) { setCfgStatus(d.detail || "Auth failed"); return; }
       if (d.models?.length) {
         setCfgFetchedModels(d.models);
         if (!d.models.includes(cfgModel)) setCfgModel(d.models[0]);
@@ -440,7 +452,7 @@ export default function App() {
     try {
       const res = await fetch("/api/config", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({
           mode: cfgMode,
           provider: cfgProvider,
@@ -458,10 +470,52 @@ export default function App() {
         setCfgApiKey("");
         setCfgStatus("Applied ✓");
       } else {
-        setCfgStatus("Save failed");
+        const err = await res.json().catch(() => ({}));
+        setCfgStatus(err.detail || "Save failed");
       }
     } finally {
       setCfgSaving(false);
+    }
+  };
+
+  const handleConnectRepo = async () => {
+    try {
+      const res = await fetch("/api/repos/watch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+        body: JSON.stringify({ repo_path: watchRepoPath, test_command: watchTestCmd }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setWatchStatus({ connected: false, status: d.detail || "Failed" });
+      } else {
+        setWatchStatus(d);
+      }
+    } catch (e: any) {
+      setWatchStatus({ connected: false, status: e?.message || "Error" });
+    }
+  };
+
+  const handleConsoleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!consoleInput.trim()) return;
+    const rid = activeRunId || "none";
+    try {
+      const res = await fetch(`/api/runs/${rid}/console`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+        body: JSON.stringify({ command: consoleInput }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setConsoleMsg(`✕ ${d.detail || "Command rejected"}`);
+      } else {
+        if (d.run_id) setActiveRunId(d.run_id);
+        setConsoleMsg(d.message || (d.last_event ? `Last: ${d.last_event.type}` : "OK"));
+        setConsoleInput("");
+      }
+    } catch (err: any) {
+      setConsoleMsg(`✕ ${err?.message || "Failed"}`);
     }
   };
 
@@ -790,6 +844,44 @@ export default function App() {
               </motion.button>
             </div>
           </GlowCard>
+
+          {/* Tier A Watch Mode: Connect Repo */}
+          <GlowCard className="p-3 space-y-2">
+            <SectionHeader
+              icon={<GitBranch className="w-3.5 h-3.5" />}
+              title="Connect Repo (Watch)"
+              badge={watchStatus?.connected ? "WATCHING" : undefined}
+            />
+            <div className="space-y-1.5 font-mono text-[10px]">
+              <input
+                type="text"
+                value={watchRepoPath}
+                onChange={(e) => setWatchRepoPath(e.target.value)}
+                placeholder="Repo path (e.g. scenarios/sample_repo)"
+                className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200"
+              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={watchTestCmd}
+                  onChange={(e) => setWatchTestCmd(e.target.value)}
+                  placeholder="pytest"
+                  className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-300 min-w-0"
+                />
+                <button
+                  onClick={handleConnectRepo}
+                  className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 font-bold shrink-0"
+                >
+                  Watch
+                </button>
+              </div>
+              {watchStatus && (
+                <div className={watchStatus.connected ? "text-emerald-400 truncate" : "text-red-400 truncate"}>
+                  {watchStatus.status}
+                </div>
+              )}
+            </div>
+          </GlowCard>
         </aside>
 
         {/* ── CENTER: Live Feed / Diff / Report / Trap Pack ── */}
@@ -963,6 +1055,25 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {/* Structured Operator Task Console (not a chatbot) */}
+          <form onSubmit={handleConsoleSubmit} className="border-t border-white/5 bg-[#080c12]/80 px-3 py-2 flex items-center gap-2 shrink-0">
+            <span className="font-mono text-[10px] text-amber-400/70 shrink-0">CONSOLE&gt;</span>
+            <input
+              type="text"
+              value={consoleInput}
+              onChange={(e) => setConsoleInput(e.target.value)}
+              placeholder="investigate <target> | pause | resume | stop | explain-last-action | add-to-queue <target>"
+              className="flex-1 bg-black/40 border border-white/10 rounded px-2 py-1 font-mono text-[11px] text-slate-200 placeholder:text-slate-600"
+            />
+            <button
+              type="submit"
+              className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 font-mono text-[11px] text-slate-300 shrink-0"
+            >
+              Send
+            </button>
+            {consoleMsg && <span className="font-mono text-[10px] text-amber-300 truncate max-w-[180px]">{consoleMsg}</span>}
+          </form>
         </main>
 
         {/* ── RIGHT: Policy FW / Input FW / Approvals ── */}
@@ -1147,6 +1258,14 @@ export default function App() {
                             <option value="REPLAY">MODE: REPLAY</option>
                           </select>
                         </div>
+
+                        <input
+                          type="password"
+                          value={adminToken}
+                          onChange={(e) => handleAdminTokenChange(e.target.value)}
+                          placeholder="Admin Token (X-Admin-Token)"
+                          className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
+                        />
 
                         <input
                           type="text"

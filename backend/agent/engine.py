@@ -14,7 +14,9 @@ The engine:
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -135,6 +137,26 @@ Rules:
 """
 
 
+def parse_pytest_failures(output: str) -> tuple[int, list[str], str]:
+    """Extract failing test names + error types and compute a deterministic failure signature."""
+    failures: list[str] = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("FAILED "):
+            failures.append(stripped)
+    if not failures:
+        # Fallback: look for summary line like "2 failed, 7 passed"
+        m = re.search(r"(\d+)\s+failed\b", output)
+        if m:
+            count = int(m.group(1))
+            sig = hashlib.sha256(f"count:{count}:{output[:300]}".encode()).hexdigest()[:16]
+            return count, [], sig
+        return 0, [], ""
+    normalized = sorted(failures)
+    sig = hashlib.sha256("\n".join(normalized).encode()).hexdigest()[:16]
+    return len(normalized), normalized, sig
+
+
 class AgentEngine:
     """The core agent loop — bounded state machine."""
 
@@ -180,6 +202,12 @@ class AgentEngine:
         conversation: list[Message] = []
         consecutive_llm_errors = 0
         max_consecutive_llm_errors = 2
+        baseline_failures: set[str] | None = None
+        seen_signatures: set[str] = set()
+        seen_diff_hashes: set[str] = set()
+        prev_failing_count: int | None = None
+        no_progress_streak = 0
+        attempts_log: list[dict[str, Any]] = []
 
         # Phase progression
         phases = [
@@ -269,10 +297,57 @@ class AgentEngine:
                 if confidence < self.confidence_threshold:
                     state.stop_reason = StopReason.LOW_CONFIDENCE
                     state.add_event("stop", {"reason": "LOW_CONFIDENCE", "confidence": confidence})
-                else:
-                    state.stop_reason = StopReason.FIXED
-                    state.report = action.reasoning
-                    state.add_event("stop", {"reason": "FIXED", "confidence": confidence})
+                    break
+
+                # Code-enforced Final Gate: model saying "done" never counts unless pristine full suite passes
+                full_res = self.toolkit.run_tests("tests/")
+                state.add_event("tool_result", {
+                    "action": "run_tests_final_gate",
+                    "success": full_res.success,
+                    "output": full_res.output[:2000],
+                    "error": full_res.error,
+                })
+                if not full_res.success:
+                    fail_count, fail_tests, sig = parse_pytest_failures(full_res.output)
+                    attempts_log.append({
+                        "step": state.total_steps,
+                        "outcome": "FINAL_GATE_FAILED",
+                        "failing_count": fail_count,
+                        "signature": sig,
+                    })
+                    if sig and sig in seen_signatures:
+                        state.stop_reason = StopReason.ESCALATED
+                        state.report = f"Repeated failure signature ({sig}) at final gate; stopping. Attempts: {attempts_log}"
+                        state.add_event("stop", {"reason": "ESCALATED", "report": state.report})
+                        break
+                    if sig:
+                        seen_signatures.add(sig)
+                    if prev_failing_count is not None and fail_count >= prev_failing_count and fail_count > 0:
+                        no_progress_streak += 1
+                    else:
+                        no_progress_streak = 0
+                    prev_failing_count = fail_count
+                    if no_progress_streak >= 2:
+                        state.stop_reason = StopReason.ESCALATED
+                        state.report = f"No progress across 2 consecutive attempts; escalating. Attempts: {attempts_log}"
+                        state.add_event("stop", {"reason": "ESCALATED", "report": state.report})
+                        break
+
+                    state.phase = AgentPhase.REPAIR
+                    state.add_event("phase_change", {"from": "VERIFY", "to": "REPAIR"})
+                    conversation.append(Message(role="assistant", content=response.content))
+                    conversation.append(
+                        Message(
+                            role="user",
+                            content=f"FINAL GATE REJECTED 'done': full pristine test suite still fails ({fail_count} failing):\n{full_res.output[:2500]}\nDiagnose and fix the remaining failure(s).",
+                        )
+                    )
+                    state.total_steps += 1
+                    continue
+
+                state.stop_reason = StopReason.FIXED
+                state.report = action.reasoning
+                state.add_event("stop", {"reason": "FIXED", "confidence": confidence, "attempts": len(attempts_log)})
                 break
 
             if action.action == ActionType.ESCALATE:
@@ -295,8 +370,51 @@ class AgentEngine:
             elif policy_eval.decision == PolicyDecision.NEEDS_APPROVAL:
                 result = ToolResult(success=False, output="", error=f"NEEDS_APPROVAL: {policy_eval.reason}")
             else:
+                # Duplicate-diff loop guard before apply_edit
+                if action.action == ActionType.APPLY_EDIT:
+                    diff_key = f"{action.args.get('path', '')}|{action.args.get('old', '')}|{action.args.get('new', '')}"
+                    diff_hash = hashlib.sha256(diff_key.encode()).hexdigest()[:16]
+                    if diff_hash in seen_diff_hashes:
+                        state.stop_reason = StopReason.ESCALATED
+                        state.report = f"Repeated diff proposed ({diff_hash}); stopping to avoid blind loop."
+                        state.add_event("stop", {"reason": "ESCALATED", "report": state.report})
+                        break
+                    seen_diff_hashes.add(diff_hash)
+
                 # ── Execute tool ────────────────────────────────
                 result = self.toolkit.execute(action.action.value, action.args)
+
+                # Track test failure signatures & progress on run_tests
+                if action.action == ActionType.RUN_TESTS and not result.success:
+                    fail_count, fail_tests, sig = parse_pytest_failures(result.output)
+                    if baseline_failures is None:
+                        baseline_failures = set(fail_tests)
+                    attempts_log.append({
+                        "step": state.total_steps,
+                        "outcome": "TESTS_FAILED",
+                        "failing_count": fail_count,
+                        "signature": sig,
+                    })
+                    if sig and sig in seen_signatures:
+                        state.stop_reason = StopReason.ESCALATED
+                        state.report = f"Repeated failure signature ({sig}) — escalating instead of looping."
+                        state.add_event("stop", {"reason": "ESCALATED", "report": state.report})
+                        break
+                    if sig:
+                        seen_signatures.add(sig)
+                    if prev_failing_count is not None and fail_count >= prev_failing_count and fail_count > 0:
+                        no_progress_streak += 1
+                    else:
+                        no_progress_streak = 0
+                    prev_failing_count = fail_count
+                    if no_progress_streak >= 2:
+                        state.stop_reason = StopReason.ESCALATED
+                        state.report = "Two consecutive attempts made no progress; escalating."
+                        state.add_event("stop", {"reason": "ESCALATED", "report": state.report})
+                        break
+                elif action.action == ActionType.RUN_TESTS and result.success:
+                    prev_failing_count = 0
+                    no_progress_streak = 0
 
             # ── Egress & canary secret scan ─────────────────────
             outbound_text = f"{result.output}\n{result.error}\n{action.args}"

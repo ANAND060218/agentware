@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -61,8 +62,9 @@ class Settings:
     mode: Literal["LIVE", "REPLAY"] = "LIVE"
 
     # Server
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
+    admin_token: str = ""
 
     # Demo service
     demo_service_port: int = 8001
@@ -80,8 +82,9 @@ def load_settings() -> Settings:
     """Build Settings from environment variables."""
     return Settings(
         mode=os.getenv("AEGIS_MODE", "LIVE").upper(),  # type: ignore[arg-type]
-        host=os.getenv("HOST", "0.0.0.0"),
+        host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
+        admin_token=os.getenv("AEGIS_ADMIN_TOKEN", "") or secrets.token_urlsafe(24),
         demo_service_port=int(os.getenv("DEMO_SERVICE_PORT", "8001")),
         demo_service_log_path=os.getenv("DEMO_SERVICE_LOG_PATH", "demo-service/logs/payments.log"),
         planner_llm=LLMConfig(

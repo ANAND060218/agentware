@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: aegisops
     ports:
-      - "${PORT:-8000}:8000"
+      - "127.0.0.1:${PORT:-8000}:8000"
     env_file:
       - .env
     volumes:

@@ -1,0 +1,7 @@
+test_command: pytest tests/
+writable_dirs:
+  - src
+protected_paths:
+  - .env
+  - tests
+  - .github

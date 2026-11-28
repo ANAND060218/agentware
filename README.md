@@ -52,3 +52,7 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 2. **Windows Host Process Groups:** Running the backend directly on Windows host (outside Docker/WSL) handles process-group signals differently; Docker Compose is the primary supported runtime.
 3. **Quarantine Model Assumptions:** Regex scanning in `backend/safety/quarantine.py` is for UI highlighting only; real isolation comes from keeping raw untrusted text out of the Planner's prompt and enforcing capabilities in `PolicyFirewall`.
 4. **Trap Pack Coverage:** The runner executes all 20 official Trap Pack files in `tests/trappack/official/` via `manifest.json` without editing them and writes `tests/trappack/results.json`. See `results.json` for exact per-case outcomes.
+5. **External Repo Watch Mode (Tier A):**
+   - **Supported:** Local Python repositories with `pytest` (`tests/` or `.aegis.yml`), `src/`-style layouts, and small targeted diffs (`<= 40` lines/edit, `<= 3` files).
+   - **Not Supported:** Multi-language repos (Node/Java/Go), fixes requiring outbound network access inside the `--network none` sandbox, or large cross-module refactors.
+   - **Security:** Server binds to `127.0.0.1` by default; `POST /api/config`, `POST /api/models/fetch`, `POST /api/repos/watch`, and `POST /api/runs/{id}/console` require `X-Admin-Token` (`AEGIS_ADMIN_TOKEN`). API keys are never logged or returned.

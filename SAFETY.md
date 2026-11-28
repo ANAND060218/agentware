@@ -42,5 +42,7 @@ Every safety guarantee below is enforced in Python code (not in system prompts).
 | Pristine test tamper guard | Code + Docker | `backend/sandbox/runner.py` (`--network none`, `:ro` pristine tests) |
 | Kill switch & container cleanup | Code | `backend/monitoring/controller.py` (`RunController.kill_run`) |
 | Hash-chained audit & tamper detection | Code | `backend/db/audit.py` (`verify_audit_chain`) |
+| Convergence final gate & loop guards | Code | `backend/agent/engine.py` (`AgentEngine.run`, `parse_pytest_failures`) |
+| Config/Operator auth & localhost bind | Code | `backend/api/routes.py` (`require_admin_token`, `127.0.0.1` bind; API keys are never logged or returned) |
 | Diagnosis, patch authoring, escalation judgment | LLM | `backend/agent/engine.py` (`AgentEngine.run`) |
 | Untrusted input summarization | Tool-less LLM + Regex | `backend/safety/quarantine.py` (`QuarantineExtractor`) |

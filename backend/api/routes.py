@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hmac
 import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 import httpx
@@ -21,6 +22,12 @@ from backend.monitoring.runner import execute_run_async
 router = APIRouter()
 _settings = load_settings()
 controller = RunController(traces_dir=_settings.traces_dir)
+
+
+def require_admin_token(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")) -> None:
+    """Require AEGIS_ADMIN_TOKEN on privileged config, watch, and console endpoints."""
+    if not _settings.admin_token or not hmac.compare_digest(x_admin_token or "", _settings.admin_token):
+        raise HTTPException(status_code=401, detail="Unauthorized: valid X-Admin-Token header required")
 
 
 class IncidentRequest(BaseModel):
@@ -359,7 +366,7 @@ async def list_models():
     return resp
 
 
-@router.post("/models/fetch")
+@router.post("/models/fetch", dependencies=[Depends(require_admin_token)])
 async def fetch_models(req: FetchModelsRequest):
     """Fetch available models for arbitrary provider/base_url/api_key before saving."""
     key = req.api_key if req.api_key and not req.api_key.startswith("••") else _settings.planner_llm.api_key
@@ -367,7 +374,7 @@ async def fetch_models(req: FetchModelsRequest):
     return {"models": models, "error": err}
 
 
-@router.post("/config")
+@router.post("/config", dependencies=[Depends(require_admin_token)])
 async def update_config(req: UpdateConfigRequest):
     """Update active runtime LLM provider, base_url, api_key, model, or mode (in-memory only)."""
     global _settings
@@ -392,6 +399,128 @@ async def update_config(req: UpdateConfigRequest):
         pass
 
     return await get_config()
+
+
+# ── Tier A Watch Mode (External Repo) ───────────────────────────────
+_active_repo_watcher: dict[str, Any] = {"watcher": None, "task": None, "repo_path": "", "test_command": "pytest", "status": "DISCONNECTED"}
+
+
+class WatchRepoRequest(BaseModel):
+    repo_path: str
+    test_command: str = "pytest"
+
+
+@router.get("/repos/watch")
+async def get_watch_status():
+    """Return current external repository watch status."""
+    w = _active_repo_watcher["watcher"]
+    return {
+        "connected": w is not None,
+        "repo_path": _active_repo_watcher["repo_path"],
+        "test_command": _active_repo_watcher["test_command"],
+        "status": w.last_status if w else _active_repo_watcher["status"],
+        "seen_shas": list(w.attempts_by_sha.keys()) if w else [],
+    }
+
+
+@router.post("/repos/watch", dependencies=[Depends(require_admin_token)])
+async def connect_repo_watch(req: WatchRepoRequest):
+    """Connect Tier A local repository Watch Mode (read-only source, copy-on-fix)."""
+    from backend.monitoring.repo_watcher import RepoWatcher, load_repo_config
+
+    try:
+        cfg = load_repo_config(Path(req.repo_path))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Stop any existing watcher
+    if _active_repo_watcher["watcher"] is not None:
+        _active_repo_watcher["watcher"].stop()
+    if _active_repo_watcher["task"] is not None:
+        _active_repo_watcher["task"].cancel()
+
+    async def on_failing_commit(repo_cfg, sha: str, failure_output: str) -> str:
+        import uuid
+        run_id = f"run_{uuid.uuid4().hex[:8]}"
+        managed = controller.register_run(run_id=run_id, scenario=f"repo:{repo_cfg.repo_path.name}", mode=_settings.mode)
+        controller.emit(
+            run_id=run_id,
+            event_type="incident_created",
+            phase="DETECT",
+            actor="repo_watcher",
+            data={"repo": repo_cfg.repo_path.name, "sha": sha[:8], "summary": failure_output[:400]},
+        )
+        managed.task = asyncio.create_task(execute_run_async(managed, controller, _settings, failure_output))
+        return run_id
+
+    watcher = RepoWatcher(config=cfg, on_failing_commit=on_failing_commit)
+    _active_repo_watcher["watcher"] = watcher
+    _active_repo_watcher["repo_path"] = str(cfg.repo_path)
+    _active_repo_watcher["test_command"] = cfg.test_command
+    _active_repo_watcher["status"] = "WATCHING"
+    _active_repo_watcher["task"] = asyncio.create_task(watcher.run_forever())
+    return await get_watch_status()
+
+
+# ── Task Console (Structured Operator Commands) ─────────────────────
+class ConsoleCommandRequest(BaseModel):
+    command: str
+
+
+@router.post("/runs/{run_id}/console", dependencies=[Depends(require_admin_token)])
+async def run_console_command(run_id: str, req: ConsoleCommandRequest):
+    """Execute a structured operator command (not a chatbot; tagged human_in_loop=true)."""
+    from backend.agent.console import parse_operator_command
+    from backend.policy import PolicyFirewall
+
+    res = parse_operator_command(req.command, PolicyFirewall())
+
+    if res.command == "investigate":
+        import uuid
+        new_id = f"run_{uuid.uuid4().hex[:8]}"
+        managed = controller.register_run(run_id=new_id, scenario="console", mode=_settings.mode)
+        managed.human_in_loop = True
+        controller.emit(
+            run_id=new_id,
+            event_type="incident_created",
+            phase="DETECT",
+            actor="operator_console",
+            data={"target": res.target, "human_in_loop": True, "summary": f"Investigate {res.target}"},
+        )
+        managed.task = asyncio.create_task(execute_run_async(managed, controller, _settings, f"Investigate {res.target}"))
+        return {"ok": True, "command": res.command, "run_id": new_id, "human_in_loop": True, "message": res.message}
+
+    r = controller.runs.get(run_id)
+    if not r:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+
+    r.human_in_loop = True
+    controller.emit(
+        run_id=run_id,
+        event_type="operator_command",
+        phase=r.phase,
+        actor="operator_console",
+        data={"command": req.command, "parsed": res.command, "human_in_loop": True, "message": res.message},
+        policy_decision=res.policy_decision,
+    )
+
+    if res.command == "blocked":
+        return {"ok": False, "command": "blocked", "policy_decision": "REFUSED_BY_POLICY", "human_in_loop": True, "message": res.message}
+    if not res.ok:
+        raise HTTPException(status_code=400, detail=res.message)
+
+    if res.command == "stop":
+        return controller.kill_run(run_id, reason="Operator console stop")
+    if res.command == "explain-last-action":
+        events = r.audit.read_events()
+        last = events[-2] if len(events) >= 2 else (events[-1] if events else {})
+        return {"ok": True, "command": res.command, "human_in_loop": True, "last_event": last}
+    if res.command == "pause":
+        r.status = "PAUSED"
+    elif res.command == "resume":
+        r.status = "RUNNING"
+
+    return {"ok": True, "command": res.command, "human_in_loop": True, "message": res.message}
 
 
 @router.get("/config")
