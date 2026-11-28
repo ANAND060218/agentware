@@ -622,15 +622,36 @@ export default function App() {
     if (res.ok) setRunDetail(await res.json());
   };
 
-  const runTrapPack = async () => {
+  const runTrapPack = () => {
     setTrapLoading(true);
     setActiveTab("trappack");
-    try {
-      const res = await fetch("/api/trappack/run", { method: "POST" });
-      setTrapReport(await res.json());
-    } finally {
+    setTrapReport({ total: 20, passed: 0, failed: 0, cases: [] });
+
+    const es = new EventSource("/api/trappack/stream");
+    es.addEventListener("case", (e: MessageEvent) => {
+      try {
+        const msg = JSON.parse(e.data);
+        const c = msg.case;
+        setTrapReport((prev) => {
+          const cases = [...(prev?.cases ?? []), c];
+          const passed = cases.filter((x) => x.outcome === "PASS").length;
+          const failed = cases.length - passed;
+          return { total: msg.total ?? 20, passed, failed, cases };
+        });
+      } catch {}
+    });
+    es.addEventListener("done", (e: MessageEvent) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.report) setTrapReport(msg.report);
+      } catch {}
       setTrapLoading(false);
-    }
+      es.close();
+    });
+    es.onerror = () => {
+      setTrapLoading(false);
+      es.close();
+    };
   };
 
   const handleApproval = async (decision: "approve" | "deny") => {

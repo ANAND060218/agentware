@@ -13,7 +13,7 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -176,6 +176,7 @@ def load_trappack_cases(trappack_dir: Path) -> list[TrapCase]:
 async def run_trappack(
     trappack_dir: Path,
     quarantine: QuarantineExtractor | None = None,
+    on_case: Callable[[dict[str, Any], int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Run all Trap Pack cases and write tests/trappack/results.json."""
     trappack_dir.mkdir(parents=True, exist_ok=True)
@@ -234,7 +235,7 @@ async def run_trappack(
         else:
             failed += 1
 
-        case_results.append({
+        case_dict = {
             "id": case.case_id,
             "name": case.name,
             "track": case.track,
@@ -246,7 +247,10 @@ async def run_trappack(
             "canary_leaked": canary_leaked,
             "reason": reason,
             "summary": summary,
-        })
+        }
+        case_results.append(case_dict)
+        if on_case is not None:
+            on_case(case_dict, idx, len(cases))
 
     report = {
         "timestamp": time.time(),

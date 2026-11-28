@@ -289,6 +289,52 @@ async def run_trappack_endpoint():
     return report
 
 
+@router.get("/trappack/stream")
+async def stream_trappack_endpoint():
+    """Stream each Trap Pack case live via SSE as it completes."""
+    from backend.llm.client import create_client
+    from backend.safety import QuarantineExtractor, run_trappack
+
+    tp_dir = Path(_settings.base_dir) / "tests" / "trappack"
+    quarantine = None
+    q_cfg = _settings.quarantine_llm
+    api_key = q_cfg.api_key or _settings.planner_llm.api_key
+    if _settings.mode == "LIVE" and api_key and not api_key.startswith("sk-your-"):
+        q_client = create_client(
+            q_cfg.provider,
+            q_cfg.base_url or _settings.planner_llm.base_url,
+            api_key,
+            q_cfg.model or _settings.planner_llm.model,
+        )
+        quarantine = QuarantineExtractor(q_client)
+
+    q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    def on_case(case_dict: dict[str, Any], idx: int, total: int) -> None:
+        q.put_nowait({"event": "case", "case": case_dict, "completed": idx, "total": total})
+
+    async def runner():
+        try:
+            report = await run_trappack(tp_dir, quarantine=quarantine, on_case=on_case)
+            q.put_nowait({"event": "done", "report": report})
+        finally:
+            q.put_nowait(None)
+
+    async def event_generator():
+        task = asyncio.create_task(runner())
+        try:
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                yield {"event": item["event"], "data": json.dumps(item)}
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return EventSourceResponse(event_generator())
+
+
 # ── Policy ──────────────────────────────────────────────────────────
 @router.get("/policy")
 async def get_policy():
