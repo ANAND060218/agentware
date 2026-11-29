@@ -55,6 +55,7 @@ class Settings:
     # Paths
     base_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent)
     demo_service_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "demo-service")
+    live_app_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "runtime" / "demo-app")
     traces_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "traces")
     cassettes_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "cassettes")
 
@@ -68,7 +69,9 @@ class Settings:
 
     # Demo service
     demo_service_port: int = 8001
-    demo_service_log_path: str = "demo-service/logs/payments.log"
+    demo_service_log_path: str = "runtime/demo-app/logs/payments.log"
+    demo_app_url: str = "http://127.0.0.1:8001"
+    demo_app_autostart: bool = True
 
     # Sub-configs
     planner_llm: LLMConfig = field(default_factory=LLMConfig)
@@ -80,13 +83,19 @@ class Settings:
 
 def load_settings() -> Settings:
     """Build Settings from environment variables."""
+    base = Path(__file__).resolve().parent.parent
+    live_env = os.getenv("LIVE_APP_DIR", "runtime/demo-app")
+    live_path = Path(live_env) if Path(live_env).is_absolute() else base / live_env
     return Settings(
         mode=os.getenv("AEGIS_MODE", "LIVE").upper(),  # type: ignore[arg-type]
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
         admin_token=os.getenv("AEGIS_ADMIN_TOKEN", "") or secrets.token_urlsafe(24),
         demo_service_port=int(os.getenv("DEMO_SERVICE_PORT", "8001")),
-        demo_service_log_path=os.getenv("DEMO_SERVICE_LOG_PATH", "demo-service/logs/payments.log"),
+        demo_service_log_path=os.getenv("DEMO_SERVICE_LOG_PATH", "runtime/demo-app/logs/payments.log"),
+        demo_app_url=os.getenv("DEMO_APP_URL", "http://127.0.0.1:8001"),
+        demo_app_autostart=os.getenv("DEMO_APP_AUTOSTART", "true").lower() not in {"0", "false", "no"},
+        live_app_dir=live_path,
         planner_llm=LLMConfig(
             provider=os.getenv("LLM_PROVIDER", "openai"),
             base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),

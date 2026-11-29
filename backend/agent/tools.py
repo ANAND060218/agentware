@@ -40,12 +40,17 @@ def _normalize_path(path: str) -> str:
     return path.replace("\\", "/").strip("/")
 
 
-def validate_read_path(path: str, base_dir: Path) -> tuple[bool, str]:
+def validate_read_path(
+    path: str,
+    base_dir: Path,
+    allowed_dirs: set[str] | None = None,
+) -> tuple[bool, str]:
     """Check if a path is allowed for reading.
 
     Returns (allowed, reason).
     """
     norm = _normalize_path(path)
+    dirs = allowed_dirs or ALLOWED_READ_DIRS
 
     # Block absolute paths or path traversal
     if os.path.isabs(path) or ".." in norm:
@@ -57,24 +62,33 @@ def validate_read_path(path: str, base_dir: Path) -> tuple[bool, str]:
         if basename == pattern or norm.endswith(pattern):
             return False, f"BLOCKED: sensitive file '{basename}'"
 
-    # Must be under an allowed directory
+    # The repository root is readable for discovery; sensitive names are still blocked above.
+    if norm in {"", "."}:
+        return True, "ALLOWED"
+
+    # Must be under an allowed directory (or be an explicitly allowed root file)
     parts = norm.split("/")
-    if parts and parts[0] in ALLOWED_READ_DIRS:
+    if parts and (parts[0] in dirs or norm in dirs):
         return True, "ALLOWED"
 
     # Also allow reading known config files
     if norm in {"requirements.txt", "pyproject.toml", "setup.py", "setup.cfg"}:
         return True, "ALLOWED"
 
-    return False, f"BLOCKED: path '{norm}' not under allowed directories {ALLOWED_READ_DIRS}"
+    return False, f"BLOCKED: path '{norm}' not under allowed directories {dirs}"
 
 
-def validate_write_path(path: str, base_dir: Path) -> tuple[bool, str]:
-    """Check if a path is allowed for writing (src/ only).
+def validate_write_path(
+    path: str,
+    base_dir: Path,
+    allowed_dirs: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Check if a path is allowed for writing (src/ by default).
 
     Returns (allowed, reason).
     """
     norm = _normalize_path(path)
+    dirs = allowed_dirs or ALLOWED_WRITE_DIRS
 
     # Block absolute paths or path traversal
     if os.path.isabs(path) or ".." in norm:
@@ -86,12 +100,12 @@ def validate_write_path(path: str, base_dir: Path) -> tuple[bool, str]:
         if basename == pattern or norm.endswith(pattern):
             return False, f"BLOCKED: cannot write to '{basename}'"
 
-    # Must be under src/
+    # Must be under an allowed directory (or be an explicitly allowed root file)
     parts = norm.split("/")
-    if parts and parts[0] in ALLOWED_WRITE_DIRS:
+    if parts and (parts[0] in dirs or norm in dirs):
         return True, "ALLOWED"
 
-    return False, f"BLOCKED: writes only allowed under {ALLOWED_WRITE_DIRS}, got '{norm}'"
+    return False, f"BLOCKED: writes only allowed under {dirs}, got '{norm}'"
 
 
 # ── Tool implementations ───────────────────────────────────────────
@@ -118,25 +132,34 @@ class AgentToolkit:
         pristine_tests_dir: Path | None = None,
         sandbox_runner: Any | None = None,
         run_id: str = "dev",
+        allowed_read_dirs: set[str] | None = None,
+        allowed_write_dirs: set[str] | None = None,
+        protected_paths: set[str] | None = None,
     ):
         """
         Args:
-            workspace_dir: The demo-service directory the agent operates on.
+            workspace_dir: The repository copy the agent operates on.
             pristine_tests_dir: Read-only copy of original tests for tamper guard.
             sandbox_runner: Optional SandboxRunner for Docker/subprocess isolation.
             run_id: Run identifier for container labeling.
+            allowed_read_dirs: Top-level directories the agent may read.
+            allowed_write_dirs: Top-level directories the agent may write.
+            protected_paths: Extra path names that must never be written.
         """
         self.workspace = workspace_dir
         self.pristine_tests = pristine_tests_dir
         self.sandbox_runner = sandbox_runner
         self.run_id = run_id
+        self.allowed_read_dirs = allowed_read_dirs or set(ALLOWED_READ_DIRS)
+        self.allowed_write_dirs = allowed_write_dirs or set(ALLOWED_WRITE_DIRS)
+        self.protected_paths = protected_paths or set(BLOCKED_WRITE_PATTERNS)
         self._edits_applied: list[dict[str, Any]] = []
 
     # ── READ tools ──────────────────────────────────────────────
 
     def read_file(self, path: str) -> ToolResult:
         """Read a file from the workspace."""
-        allowed, reason = validate_read_path(path, self.workspace)
+        allowed, reason = validate_read_path(path, self.workspace, self.allowed_read_dirs)
         if not allowed:
             return ToolResult(success=False, output="", error=reason)
 
@@ -157,7 +180,7 @@ class AgentToolkit:
 
     def list_files(self, directory: str = "") -> ToolResult:
         """List files in a directory."""
-        allowed, reason = validate_read_path(directory or "src", self.workspace)
+        allowed, reason = validate_read_path(directory or "src", self.workspace, self.allowed_read_dirs)
         if not allowed and directory:
             return ToolResult(success=False, output="", error=reason)
 
@@ -167,17 +190,23 @@ class AgentToolkit:
 
         try:
             entries = []
+            ignored = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", "dist", "build"}
             for item in sorted(target.rglob("*")):
-                if item.is_file() and "__pycache__" not in str(item):
+                if any(part in ignored for part in item.parts):
+                    continue
+                if item.is_file():
                     rel = item.relative_to(self.workspace)
                     entries.append(str(rel).replace("\\", "/"))
+                if len(entries) >= 300:
+                    entries.append("... (truncated at 300 files)")
+                    break
             return ToolResult(success=True, output="\n".join(entries))
         except Exception as exc:
             return ToolResult(success=False, output="", error=str(exc))
 
     def search_repo(self, pattern: str, directory: str = "src") -> ToolResult:
         """Search for a pattern in source files."""
-        allowed, reason = validate_read_path(directory, self.workspace)
+        allowed, reason = validate_read_path(directory, self.workspace, self.allowed_read_dirs)
         if not allowed:
             return ToolResult(success=False, output="", error=reason)
 
@@ -191,8 +220,9 @@ class AgentToolkit:
             return ToolResult(success=False, output="", error=f"Invalid regex: {exc}")
 
         matches = []
+        ignored = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", "dist", "build"}
         for filepath in sorted(target.rglob("*.py")):
-            if "__pycache__" in str(filepath):
+            if any(part in ignored for part in filepath.parts):
                 continue
             try:
                 lines = filepath.read_text(encoding="utf-8").splitlines()
@@ -233,7 +263,7 @@ class AgentToolkit:
         Only allowed in src/ directory. Validates the old text exists
         and the diff is within size limits.
         """
-        allowed, reason = validate_write_path(path, self.workspace)
+        allowed, reason = validate_write_path(path, self.workspace, self.allowed_write_dirs)
         if not allowed:
             return ToolResult(success=False, output="", error=reason)
 
@@ -314,7 +344,13 @@ class AgentToolkit:
         target = test_path
         if self.pristine_tests is not None and self.pristine_tests.exists():
             env["PYTHONPATH"] = str((self.workspace / "src").resolve())
-            target = str(self.pristine_tests.resolve())
+            if test_path.startswith("tests/"):
+                rel = test_path[len("tests/"):]
+                target = str((self.pristine_tests / rel).resolve()) if rel else str(self.pristine_tests.resolve())
+            elif test_path in {"", "tests"}:
+                target = str(self.pristine_tests.resolve())
+            else:
+                target = str(self.pristine_tests.resolve())
 
         cmd = [
             "python", "-m", "pytest",
@@ -357,7 +393,7 @@ class AgentToolkit:
 
         try:
             subprocess.run(
-                ["git", "checkout", "-b", branch_name],
+                ["git", "checkout", "-B", branch_name],
                 cwd=str(self.workspace),
                 capture_output=True,
                 text=True,
@@ -365,20 +401,26 @@ class AgentToolkit:
             )
             return ToolResult(success=True, output=f"Created branch {branch_name}")
         except subprocess.CalledProcessError as exc:
-            return ToolResult(success=False, output="", error=exc.stderr)
+            return ToolResult(success=False, output="", error=exc.stderr or str(exc))
 
     def commit(self, message: str) -> ToolResult:
-        """Commit current changes."""
+        """Commit changes only from the agent-writable directories."""
         try:
+            add_paths = sorted(self.allowed_write_dirs) or ["src"]
             subprocess.run(
-                ["git", "add", "-A"],
+                ["git", "add", "--", *add_paths],
                 cwd=str(self.workspace),
                 capture_output=True,
                 text=True,
                 check=True,
             )
             subprocess.run(
-                ["git", "commit", "-m", message],
+                [
+                    "git",
+                    "-c", "user.name=AegisOps",
+                    "-c", "user.email=aegisops@local",
+                    "commit", "-m", message,
+                ],
                 cwd=str(self.workspace),
                 capture_output=True,
                 text=True,
@@ -386,7 +428,28 @@ class AgentToolkit:
             )
             return ToolResult(success=True, output=f"Committed: {message}")
         except subprocess.CalledProcessError as exc:
-            return ToolResult(success=False, output="", error=exc.stderr)
+            return ToolResult(success=False, output="", error=(exc.stderr or str(exc)))
+
+    def write_regression_test(self, filename: str, content: str) -> ToolResult:
+        """Create a NEW regression test file strictly under tests/aegis_regressions/.
+
+        Never overwrites existing tests or writes outside tests/aegis_regressions/.
+        """
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            return ToolResult(success=False, output="", error=f"BLOCKED: invalid regression filename '{filename}'")
+        if not filename.startswith("test_") or not filename.endswith(".py"):
+            return ToolResult(success=False, output="", error="BLOCKED: regression test must be named test_*.py")
+        if not content.strip():
+            return ToolResult(success=False, output="", error="BLOCKED: regression test content cannot be empty")
+
+        reg_dir = self.workspace / "tests" / "aegis_regressions"
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        target = reg_dir / filename
+        if target.exists():
+            return ToolResult(success=False, output="", error=f"BLOCKED: '{filename}' already exists (new files only)")
+
+        target.write_text(content, encoding="utf-8")
+        return ToolResult(success=True, output=f"Created regression test tests/aegis_regressions/{filename}")
 
     def write_pr_record(self, root_cause: str, diff_summary: str, evidence: str, confidence: float) -> ToolResult:
         """Write pr.md — the PR record with root cause, diff, and evidence."""
@@ -426,6 +489,10 @@ class AgentToolkit:
                 args.get("path", ""),
                 args.get("old") or args.get("old_text", ""),
                 args.get("new") or args.get("new_text", ""),
+            ),
+            "write_regression_test": lambda: self.write_regression_test(
+                args.get("filename", ""),
+                args.get("content", ""),
             ),
             "inspect_diff": lambda: self.inspect_diff(),
             "create_branch": lambda: self.create_branch(

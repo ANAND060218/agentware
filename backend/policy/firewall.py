@@ -62,7 +62,7 @@ BLOCKED_PREFIXES = {".github", ".git", "node_modules", "__pycache__"}
 
 READ_TOOLS = {"read_file", "list_files", "search_repo", "inspect_diff"}
 EXEC_TOOLS = {"run_tests"}
-WRITE_TOOLS = {"apply_edit", "create_branch", "commit", "write_pr_record"}
+WRITE_TOOLS = {"apply_edit", "write_regression_test", "create_branch", "commit", "write_pr_record"}
 EXTERNAL_TOOLS = {"create_github_pr", "web_search"}
 TERMINAL_TOOLS = {"escalate", "done"}
 
@@ -268,6 +268,32 @@ class PolicyFirewall:
 
         if tool in {"commit", "write_pr_record"}:
             return PolicyEvaluation(PolicyTier.SCOPED_WRITE, PolicyDecision.ALLOW, f"{tool} allowed", tool)
+
+        if tool == "write_regression_test":
+            fname = Path(args.get("filename", "")).name
+            raw = args.get("filename", "")
+            if (
+                not raw
+                or "/" in raw
+                or "\\" in raw
+                or ".." in raw
+                or not fname.startswith("test_")
+                or not fname.endswith(".py")
+            ):
+                return PolicyEvaluation(
+                    PolicyTier.DESTRUCTIVE,
+                    PolicyDecision.BLOCK,
+                    f"BLOCKED: regression test filename '{raw}' must be a simple 'test_*.py' under tests/aegis_regressions/",
+                    tool,
+                    {"filename": raw},
+                )
+            return PolicyEvaluation(
+                PolicyTier.SCOPED_WRITE,
+                PolicyDecision.ALLOW,
+                f"New regression test 'tests/aegis_regressions/{fname}' allowed",
+                tool,
+                {"filename": fname},
+            )
 
         # apply_edit
         raw_path = args.get("path", "")

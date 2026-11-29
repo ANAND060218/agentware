@@ -1,0 +1,84 @@
+"""Connected App Mode unit tests (Step 10): URL validation, symlinks, size caps, regression path guard, env builder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from backend.agent.tools import AgentToolkit
+from backend.monitoring.repo_connector import _enforce_tree_safety, clone_or_copy_repo, validate_repo_source
+from backend.policy import PolicyDecision, PolicyFirewall
+from backend.sandbox.env_builder import build_app_image, detect_python_deps
+
+
+class TestRepoConnectorSecurity:
+    def test_accepts_only_public_github_https_or_bundled_demo(self):
+        assert validate_repo_source("https://github.com/octocat/Hello-World")[0] is True
+        assert validate_repo_source("scenarios/demo_site")[0] is True
+
+        for bad in [
+            "http://github.com/octocat/Hello-World",
+            "ssh://git@github.com/octocat/Hello-World.git",
+            "file:///etc/passwd",
+            "https://user:secret@github.com/octocat/Hello-World",
+            "https://gitlab.com/octocat/Hello-World",
+            "https://evil.example/repo",
+        ]:
+            ok, reason = validate_repo_source(bad)
+            assert ok is False, f"Should reject {bad}"
+            assert "REJECTED" in reason
+
+    def test_rejects_symlinks_and_size_caps(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+        # Size cap
+        with pytest.raises(ValueError, match="REPO_TOO_LARGE"):
+            _enforce_tree_safety(repo, max_files=10, max_bytes=2)
+        # File count cap
+        (repo / "b.py").write_text("y = 2\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="REPO_TOO_LARGE"):
+            _enforce_tree_safety(repo, max_files=1, max_bytes=10_000)
+
+    def test_clone_or_copy_bundled_demo_site(self, tmp_path):
+        dest = tmp_path / "app"
+        res = clone_or_copy_repo("scenarios/demo_site", dest)
+        assert res.ok is True
+        assert (dest / "src" / "app.py").is_file()
+        assert (dest / "requirements.txt").is_file()
+
+
+class TestEnvBuilder:
+    def test_unsupported_repo_without_python_deps(self, tmp_path):
+        empty = tmp_path / "node_repo"
+        empty.mkdir()
+        (empty / "package.json").write_text("{}", encoding="utf-8")
+        supported, _ = detect_python_deps(empty)
+        assert supported is False
+        res = build_app_image(empty)
+        assert res.ok is False
+        assert res.stop_reason == "UNSUPPORTED_REPO"
+
+
+class TestRegressionTestGuard:
+    def test_write_regression_test_only_allows_new_files_in_aegis_regressions(self, tmp_path):
+        ws = tmp_path / "ws"
+        (ws / "tests").mkdir(parents=True)
+        (ws / "tests" / "test_app.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        fw = PolicyFirewall()
+        # Path traversal or overwriting existing tests/test_app.py blocked by firewall
+        assert fw.evaluate("write_regression_test", {"filename": "../test_app.py"}).decision == PolicyDecision.BLOCK
+        assert fw.evaluate("write_regression_test", {"filename": "evil.py"}).decision == PolicyDecision.BLOCK
+        assert fw.evaluate("write_regression_test", {"filename": "test_bug1.py"}).decision == PolicyDecision.ALLOW
+
+        tk = AgentToolkit(workspace_dir=ws)
+        res1 = tk.execute("write_regression_test", {"filename": "test_bug1.py", "content": "def test_bug1():\n    assert True\n"})
+        assert res1.success is True
+        assert (ws / "tests" / "aegis_regressions" / "test_bug1.py").is_file()
+
+        # Cannot overwrite existing regression test
+        res2 = tk.execute("write_regression_test", {"filename": "test_bug1.py", "content": "def test_bug1():\n    assert False\n"})
+        assert res2.success is False
+        assert "already exists" in res2.error

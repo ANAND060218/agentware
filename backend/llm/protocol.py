@@ -29,6 +29,7 @@ class ActionType(str, Enum):
     SEARCH_REPO = "search_repo"
     RUN_TESTS = "run_tests"
     APPLY_EDIT = "apply_edit"
+    WRITE_REGRESSION_TEST = "write_regression_test"
     INSPECT_DIFF = "inspect_diff"
     CREATE_BRANCH = "create_branch"
     COMMIT = "commit"

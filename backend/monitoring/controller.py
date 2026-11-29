@@ -62,6 +62,7 @@ class ManagedRun:
     steps: int = 0
     tokens: int = 0
     usd: float = 0.0
+    confidence: float = 0.0
     pending_approval: dict[str, Any] | None = None
     approval_event: asyncio.Event = field(default_factory=asyncio.Event)
     approval_decision: bool | None = None

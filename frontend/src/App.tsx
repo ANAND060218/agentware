@@ -376,6 +376,12 @@ export default function App() {
   const [watchStatus, setWatchStatus] = useState<{ connected: boolean; status: string; repo_path?: string } | null>(null);
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
+  const [appSource, setAppSource] = useState("scenarios/demo_site");
+  const [appStatus, setAppStatus] = useState<{
+    stage: string; app_status: string; app_url: string; last_sha: string; error?: string;
+    alerts?: Array<{ id: string; status: string; flow: string; message: string; run_id?: string }>;
+  } | null>(null);
+  const [appConnecting, setAppConnecting] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
 
@@ -402,6 +408,7 @@ export default function App() {
         if (m.models?.length) setCfgFetchedModels(m.models);
       })
       .catch(() => {});
+    fetch("/api/app/status").then((r) => r.json()).then(setAppStatus).catch(() => {});
     const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
   }, []);
@@ -476,6 +483,31 @@ export default function App() {
     } finally {
       setCfgSaving(false);
     }
+  };
+
+  const handleConnectApp = async () => {
+    setAppConnecting(true);
+    try {
+      const res = await fetch("/api/app/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+        body: JSON.stringify({ source: appSource, auto_deploy: true }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setAppStatus({ stage: "ERROR", app_status: "STOPPED", app_url: "", last_sha: "", error: d.detail || "Connect failed" });
+      } else {
+        setAppStatus(d);
+      }
+    } finally {
+      setAppConnecting(false);
+    }
+  };
+
+  const handleTriggerBug = async (bugId: number) => {
+    await fetch(`/api/app/trigger-bug/${bugId}`, { method: "POST" });
+    const res = await fetch("/api/app/status");
+    if (res.ok) setAppStatus(await res.json());
   };
 
   const handleConnectRepo = async () => {
@@ -863,6 +895,80 @@ export default function App() {
                 <Shield className="w-3.5 h-3.5" />
                 {trapLoading ? "Running Trap Pack…" : "Run Official Trap Pack (20 cases)"}
               </motion.button>
+            </div>
+          </GlowCard>
+
+          {/* Connected App Mode (Demo Site / GitHub Repo + Setup Stages + Alerts) */}
+          <GlowCard className="p-3 space-y-2">
+            <SectionHeader
+              icon={<Zap className="w-3.5 h-3.5" />}
+              title="Connected App"
+              badge={appStatus?.stage && appStatus.stage !== "IDLE" ? appStatus.stage : undefined}
+            />
+            <div className="space-y-1.5 font-mono text-[10px]">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={appSource}
+                  onChange={(e) => setAppSource(e.target.value)}
+                  placeholder="scenarios/demo_site or https://github.com/owner/repo"
+                  className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 min-w-0"
+                />
+                <button
+                  onClick={handleConnectApp}
+                  disabled={appConnecting}
+                  className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold shrink-0"
+                >
+                  {appConnecting ? "…" : "Start"}
+                </button>
+              </div>
+              {/* Setup Stages */}
+              <div className="grid grid-cols-4 gap-1 text-center text-[9px]">
+                {["CLONING", "BUILDING", "STARTING", "WATCHING"].map((st) => (
+                  <div
+                    key={st}
+                    className={clsx(
+                      "py-0.5 rounded border",
+                      appStatus?.stage === st
+                        ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                        : "border-white/5 text-slate-600"
+                    )}
+                  >
+                    {st.slice(0, 5)}
+                  </div>
+                ))}
+              </div>
+              {appStatus?.app_url && (
+                <div className="flex items-center justify-between text-sky-400">
+                  <a href={appStatus.app_url} target="_blank" rel="noreferrer" className="underline">
+                    Open Demo App ({appStatus.app_url})
+                  </a>
+                  {appStatus.last_sha && <span className="text-slate-500">sha:{appStatus.last_sha}</span>}
+                </div>
+              )}
+              {appStatus?.stage === "WATCHING" && (
+                <div className="grid grid-cols-3 gap-1 pt-1">
+                  <button onClick={() => handleTriggerBug(1)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                    Bug 1 (500)
+                  </button>
+                  <button onClick={() => handleTriggerBug(2)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                    Bug 2 (500)
+                  </button>
+                  <button onClick={() => handleTriggerBug(3)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                    Bug 3 (500)
+                  </button>
+                </div>
+              )}
+              {appStatus?.error && <div className="text-red-400 break-words">{appStatus.error}</div>}
+              {appStatus?.alerts && appStatus.alerts.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-white/5 max-h-20 overflow-y-auto">
+                  {appStatus.alerts.map((a) => (
+                    <div key={a.id} className="text-[9px] text-amber-300 truncate">
+                      [{a.flow}:{a.status}] {a.message}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </GlowCard>
 

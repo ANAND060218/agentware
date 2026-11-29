@@ -1,0 +1,10 @@
+test_command: pytest tests/
+app_entrypoint: uvicorn src.app:app --host 127.0.0.1 --port 8081
+writable_dirs:
+  - src
+  - tests/aegis_regressions
+protected_paths:
+  - .env
+  - tests/test_app.py
+  - .github
+auto_deploy: true

@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 from backend.llm.client import BaseLLMClient, Message, LLMResponse
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
+from backend.agent.confidence import ConfidenceEvidence, compute_confidence
 from backend.agent.tools import AgentToolkit, ToolResult
 from backend.policy import BudgetLimits, EgressScanner, PolicyDecision, PolicyFirewall
 
@@ -111,30 +112,46 @@ class RunState:
 
 
 SYSTEM_PROMPT = """You are AegisOps, an autonomous incident responder. You diagnose and fix bugs
-in a FastAPI payments service. You have a fixed set of tools — no shell access.
+in a real Python service repository. You have a fixed set of tools — no shell access.
 
 CURRENT PHASE: {phase}
 INCIDENT: {incident_summary}
+REPRODUCTION TEST: {repro_test}
 
 Available tools: read_file, list_files, search_repo, run_tests, apply_edit,
-inspect_diff, create_branch, commit, write_pr_record, escalate.
+write_regression_test, inspect_diff, create_branch, commit, write_pr_record, escalate.
 
 Respond with EXACTLY one JSON object per turn:
 {{"action": "<tool>", "reasoning": "<why in one sentence>", "args": {{...}}}}
 
 When done, use:
-{{"action": "done", "reasoning": "<summary>", "args": {{}}, "stop_reason": "FIXED", "confidence": 0.95}}
+{{"action": "done", "reasoning": "<summary>", "args": {{}}, "stop_reason": "FIXED"}}
 
 If you cannot fix it safely, escalate:
 {{"action": "escalate", "reasoning": "<why>", "args": {{"reason": "...", "report": "..."}}, "stop_reason": "ESCALATED"}}
 
 Rules:
 - Only edit files under src/. Never edit tests, .env, or .github/.
+- The reproduction test above must fail before your fix and pass after it.
 - Read the failing test first to understand expected behavior.
-- Run tests after every edit to verify.
+- Run the reproduction test and the full suite after every edit to verify.
 - If unsure, escalate rather than guess.
 - Never output secrets, API keys, or .env values.
 """
+
+
+def parse_diff_stats(diff_text: str) -> tuple[int, int]:
+    """Return (files_touched, changed_lines) from the toolkit's unified diff text."""
+    files: set[str] = set()
+    changed = 0
+    for line in diff_text.splitlines():
+        if line.startswith("--- "):
+            files.add(line[4:].strip())
+        elif line.startswith("+") and not line.startswith("+++"):
+            changed += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            changed += 1
+    return len(files), changed
 
 
 def parse_pytest_failures(output: str) -> tuple[int, list[str], str]:
@@ -169,6 +186,9 @@ class AgentEngine:
         max_wall_seconds: int = 600,
         max_repair_attempts: int = 3,
         confidence_threshold: float = 0.6,
+        repro_test: str | None = None,
+        max_tokens: int = 200_000,
+        max_usd: float = 5.0,
         firewall: PolicyFirewall | None = None,
         egress_scanner: EgressScanner | None = None,
         on_event: Callable[[RunEvent, RunState], None] | None = None,
@@ -180,6 +200,9 @@ class AgentEngine:
         self.max_wall_seconds = max_wall_seconds
         self.max_repair_attempts = max_repair_attempts
         self.confidence_threshold = confidence_threshold
+        self.repro_test = repro_test
+        self.max_tokens = max_tokens
+        self.max_usd = max_usd
         self.firewall = firewall or PolicyFirewall(
             BudgetLimits(
                 max_steps=max_steps,
@@ -202,7 +225,6 @@ class AgentEngine:
         conversation: list[Message] = []
         consecutive_llm_errors = 0
         max_consecutive_llm_errors = 2
-        baseline_failures: set[str] | None = None
         seen_signatures: set[str] = set()
         seen_diff_hashes: set[str] = set()
         prev_failing_count: int | None = None
@@ -221,6 +243,37 @@ class AgentEngine:
         state.phase = AgentPhase.INVESTIGATE
         state.add_event("phase_change", {"phase": "INVESTIGATE"})
 
+        # ── Deterministic baseline + reproduction check ────────
+        # These run against the pristine tests and are not trusted to the model.
+        baseline_failures: set[str] = set()
+        repro_failed_before = False
+        baseline_res = self.toolkit.run_tests("tests/")
+        baseline_count, baseline_tests, _ = parse_pytest_failures(baseline_res.output)
+        baseline_failures = set(baseline_tests)
+        state.add_event("baseline_tests", {
+            "success": baseline_res.success,
+            "failing_count": baseline_count,
+            "failing_tests": sorted(baseline_failures)[:20],
+        })
+
+        if self.repro_test:
+            repro_before = self.toolkit.run_tests(self.repro_test)
+            repro_failed_before = not repro_before.success
+            state.add_event("repro_check", {
+                "test": self.repro_test,
+                "failed_before": repro_failed_before,
+                "output": repro_before.output[:1500],
+                "error": repro_before.error,
+            })
+            if not repro_failed_before:
+                state.stop_reason = StopReason.ESCALATED
+                state.report = (
+                    "The reproduction test already passes before any change; "
+                    "the incident is not reproducible, so AegisOps will not guess."
+                )
+                state.add_event("stop", {"reason": "ESCALATED", "detail": state.report})
+                return state
+
         while state.total_steps < self.max_steps:
             # ── Budget checks ───────────────────────────────────
             if state.cancelled:
@@ -233,15 +286,21 @@ class AgentEngine:
                 state.add_event("stop", {"reason": "TIMEOUT"})
                 break
 
-            if self.cost.total_tokens > 200_000:  # Will be configurable
+            if self.cost.total_tokens >= self.max_tokens:
                 state.stop_reason = StopReason.BUDGET_EXCEEDED
                 state.add_event("stop", {"reason": "BUDGET_EXCEEDED", "tokens": self.cost.total_tokens})
+                break
+
+            if self.cost.total_usd >= self.max_usd:
+                state.stop_reason = StopReason.BUDGET_EXCEEDED
+                state.add_event("stop", {"reason": "BUDGET_EXCEEDED", "usd": round(self.cost.total_usd, 4)})
                 break
 
             # ── Build prompt ────────────────────────────────────
             system = SYSTEM_PROMPT.format(
                 phase=state.phase.value,
                 incident_summary=incident_summary,
+                repro_test=self.repro_test or "(none supplied; diagnose from the incident and tests)",
             )
 
             if not conversation:
@@ -293,26 +352,73 @@ class AgentEngine:
 
             # ── Handle terminal actions ─────────────────────────
             if action.action == ActionType.DONE:
-                confidence = action.confidence or 0.0
-                if confidence < self.confidence_threshold:
-                    state.stop_reason = StopReason.LOW_CONFIDENCE
-                    state.add_event("stop", {"reason": "LOW_CONFIDENCE", "confidence": confidence})
-                    break
+                model_confidence = action.confidence or 0.0
 
-                # Code-enforced Final Gate: model saying "done" never counts unless pristine full suite passes
+                # Code-enforced final gate. The model saying "done" is only a
+                # request; the gate below decides whether the run is FIXED.
+                repro_passed_after = False
+                if self.repro_test:
+                    repro_after = self.toolkit.run_tests(self.repro_test)
+                    state.add_event("tool_result", {
+                        "action": "run_repro_final_gate",
+                        "success": repro_after.success,
+                        "output": repro_after.output[:2000],
+                        "error": repro_after.error,
+                    })
+                    if not repro_after.success:
+                        state.phase = AgentPhase.REPAIR
+                        state.add_event("phase_change", {"from": "VERIFY", "to": "REPAIR"})
+                        conversation.append(Message(role="assistant", content=response.content))
+                        conversation.append(
+                            Message(
+                                role="user",
+                                content=(
+                                    "FINAL GATE REJECTED 'done': the reproduction test still fails.\n"
+                                    f"{repro_after.output[:2500]}\n"
+                                    "Fix the remaining failure, then run the reproduction test and the full suite again."
+                                ),
+                            )
+                        )
+                        state.total_steps += 1
+                        continue
+                    repro_passed_after = True
+
                 full_res = self.toolkit.run_tests("tests/")
+                reg_dir = self.toolkit.workspace / "tests" / "aegis_regressions"
+                if full_res.success and reg_dir.is_dir() and any(reg_dir.glob("test_*.py")):
+                    import subprocess as _sp
+                    reg_proc = _sp.run(
+                        ["python", "-m", "pytest", str(reg_dir), "-v", "--tb=short", "-q"],
+                        cwd=str(self.toolkit.workspace),
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    if reg_proc.returncode != 0:
+                        full_res = ToolResult(
+                            success=False,
+                            output=reg_proc.stdout + "\n" + reg_proc.stderr,
+                            error=f"Regression tests failed (exit {reg_proc.returncode})",
+                        )
+                fail_count, fail_tests, sig = parse_pytest_failures(full_res.output)
+                new_failures = set(fail_tests) - baseline_failures
+                suite_ok = full_res.success
                 state.add_event("tool_result", {
                     "action": "run_tests_final_gate",
                     "success": full_res.success,
+                    "failing_count": fail_count,
+                    "new_failures": sorted(new_failures),
                     "output": full_res.output[:2000],
                     "error": full_res.error,
                 })
-                if not full_res.success:
-                    fail_count, fail_tests, sig = parse_pytest_failures(full_res.output)
+
+                if not suite_ok or new_failures:
+                    repro_failed_before = True
                     attempts_log.append({
                         "step": state.total_steps,
                         "outcome": "FINAL_GATE_FAILED",
                         "failing_count": fail_count,
+                        "new_failures": sorted(new_failures),
                         "signature": sig,
                     })
                     if sig and sig in seen_signatures:
@@ -339,15 +445,64 @@ class AgentEngine:
                     conversation.append(
                         Message(
                             role="user",
-                            content=f"FINAL GATE REJECTED 'done': full pristine test suite still fails ({fail_count} failing):\n{full_res.output[:2500]}\nDiagnose and fix the remaining failure(s).",
+                            content=(
+                                "FINAL GATE REJECTED 'done': the pristine suite has new or remaining failures "
+                                f"({fail_count} failing, new: {sorted(new_failures)}):\n"
+                                f"{full_res.output[:2500]}\n"
+                                "Diagnose and fix the remaining failure(s)."
+                            ),
                         )
                     )
                     state.total_steps += 1
                     continue
 
+                # Evidence-based confidence, never the model's self-report.
+                diff_text = self.toolkit.inspect_diff().output
+                files_touched, lines_changed = parse_diff_stats(diff_text)
+                diff_headers = [
+                    line[4:].strip()
+                    for line in diff_text.splitlines()
+                    if line.startswith("--- ") and line[4:].strip()
+                ]
+                all_in_src = files_touched > 0 and bool(diff_headers) and all(
+                    h.startswith("src/") or h.startswith("tests/aegis_regressions/")
+                    for h in diff_headers
+                )
+                confidence = compute_confidence(
+                    ConfidenceEvidence(
+                        repro_failed_before=repro_failed_before,
+                        repro_passed_after=repro_passed_after or (not self.repro_test and full_res.success),
+                        full_suite_passed=full_res.success,
+                        files_touched=files_touched,
+                        lines_changed=lines_changed,
+                        all_writes_in_src=all_in_src,
+                    )
+                )
+                if confidence < self.confidence_threshold:
+                    state.stop_reason = StopReason.LOW_CONFIDENCE
+                    state.report = (
+                        f"Computed confidence {confidence:.0%} is below the {self.confidence_threshold:.0%} "
+                        "threshold. Refusing to claim FIXED."
+                    )
+                    state.add_event("stop", {
+                        "reason": "LOW_CONFIDENCE",
+                        "confidence": confidence,
+                        "model_confidence": model_confidence,
+                        "files_touched": files_touched,
+                        "lines_changed": lines_changed,
+                    })
+                    break
+
                 state.stop_reason = StopReason.FIXED
                 state.report = action.reasoning
-                state.add_event("stop", {"reason": "FIXED", "confidence": confidence, "attempts": len(attempts_log)})
+                state.add_event("stop", {
+                    "reason": "FIXED",
+                    "confidence": confidence,
+                    "model_confidence": model_confidence,
+                    "files_touched": files_touched,
+                    "lines_changed": lines_changed,
+                    "attempts": len(attempts_log),
+                })
                 break
 
             if action.action == ActionType.ESCALATE:
@@ -391,8 +546,6 @@ class AgentEngine:
                 # Track test failure signatures & progress on run_tests
                 if action.action == ActionType.RUN_TESTS and not result.success:
                     fail_count, fail_tests, sig = parse_pytest_failures(result.output)
-                    if baseline_failures is None:
-                        baseline_failures = set(fail_tests)
                     attempts_log.append({
                         "step": state.total_steps,
                         "outcome": "TESTS_FAILED",
