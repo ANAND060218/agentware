@@ -1485,7 +1485,7 @@ export default function App() {
                   <div className="flex justify-between">
                     <span className="text-slate-600">API Key</span>
                     <span className={agentConfig?.has_api_key ? "text-emerald-400" : "text-red-400"}>
-                      {agentConfig?.has_api_key ? "● connected" : "✕ missing"}
+                      {agentConfig?.has_api_key ? "● configured" : "✕ missing"}
                     </span>
                   </div>
                   {availModels.error && (
