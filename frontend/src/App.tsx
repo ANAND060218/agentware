@@ -902,7 +902,7 @@ export default function App() {
           <GlowCard className="p-3 space-y-2">
             <SectionHeader
               icon={<Zap className="w-3.5 h-3.5" />}
-              title="Connected App"
+              title="Connected App (EXPERIMENTAL)"
               badge={appStatus?.stage && appStatus.stage !== "IDLE" ? appStatus.stage : undefined}
             />
             <div className="space-y-1.5 font-mono text-[10px]">
@@ -911,7 +911,7 @@ export default function App() {
                   type="text"
                   value={appSource}
                   onChange={(e) => setAppSource(e.target.value)}
-                  placeholder="scenarios/demo_site or https://github.com/owner/repo"
+                  placeholder="scenarios/demo_site (public repos disabled)"
                   className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 min-w-0"
                 />
                 <button
@@ -921,6 +921,9 @@ export default function App() {
                 >
                   {appConnecting ? "…" : "Start"}
                 </button>
+              </div>
+              <div className="text-[9px] text-amber-300/80">
+                Public GitHub repos are disabled until isolated execution is implemented.
               </div>
               {/* Setup Stages */}
               <div className="grid grid-cols-4 gap-1 text-center text-[9px]">

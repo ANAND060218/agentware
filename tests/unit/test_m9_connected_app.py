@@ -7,9 +7,28 @@ from pathlib import Path
 import pytest
 
 from backend.agent.tools import AgentToolkit
+from backend.config import load_settings
+from backend.monitoring.connected_app import ConnectedAppManager
 from backend.monitoring.repo_connector import _enforce_tree_safety, clone_or_copy_repo, validate_repo_source
 from backend.policy import PolicyDecision, PolicyFirewall
 from backend.sandbox.env_builder import build_app_image, detect_python_deps
+
+
+class TestConnectedAppManager:
+    @pytest.mark.asyncio
+    async def test_public_repository_is_rejected_before_clone_or_execution(self, monkeypatch):
+        def unexpected_clone(*args, **kwargs):
+            pytest.fail("public repo must not be cloned while container isolation is experimental")
+
+        monkeypatch.setattr("backend.monitoring.connected_app.clone_or_copy_repo", unexpected_clone)
+        manager = ConnectedAppManager(controller=object(), settings=load_settings())
+
+        status = await manager.connect("https://github.com/octocat/Hello-World")
+
+        assert status["stage"] == "ERROR"
+        assert status["stop_reason"] == "UNSUPPORTED_REPO"
+        assert "experimental" in status["error"].lower()
+        assert "isolated container execution" in status["error"]
 
 
 class TestRepoConnectorSecurity:

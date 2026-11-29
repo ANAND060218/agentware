@@ -86,6 +86,15 @@ class ConnectedAppManager:
         self.error = ""
         self.stop_reason = ""
 
+        if self.source != "scenarios/demo_site":
+            self.stage = "ERROR"
+            self.error = (
+                "Connected App is experimental: only the bundled scenarios/demo_site is enabled. "
+                "Public GitHub repositories are disabled until isolated container execution is complete."
+            )
+            self.stop_reason = "UNSUPPORTED_REPO"
+            return self.status()
+
         # Stage 1: Clone / copy
         self.stage = "CLONING"
         work_root = Path(tempfile.gettempdir()) / "aegis_connected_app"
