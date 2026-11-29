@@ -963,7 +963,7 @@ export default function App() {
         <aside className="col-span-12 min-[1100px]:col-span-3 flex flex-col gap-3 min-[1100px]:overflow-y-auto min-h-0 pr-1">
 
           {/* Agent card */}
-          <GlowCard className="p-5 flex flex-col items-center gap-4" glow="amber">
+          <GlowCard className="p-5 flex flex-col items-center gap-4 shrink-0" glow="amber">
             {/* Ambient glow behind avatar */}
             <div className="relative">
               <div className={clsx(
@@ -974,7 +974,7 @@ export default function App() {
                 : avatarState === "IDLE"    ? "bg-sky-500"
                 : "bg-amber-500"
               )} />
-              <div className="relative w-36 h-44">
+              <div className="relative w-36">
                 <AgentAvatar state={avatarState} size="lg" />
               </div>
             </div>
@@ -990,7 +990,7 @@ export default function App() {
           </GlowCard>
 
           {/* Stage stepper */}
-          <GlowCard className="p-3">
+          <GlowCard className="p-3 shrink-0">
             <SectionHeader icon={<Activity className="w-3.5 h-3.5" />} title="Execution Stages" />
             <div className="space-y-1.5">
               {STAGES.map((stage, idx) => {
@@ -1022,7 +1022,7 @@ export default function App() {
           </GlowCard>
 
           {/* Scenario controls */}
-          <GlowCard className="p-3">
+          <GlowCard className="p-3 shrink-0">
             <SectionHeader icon={<Zap className="w-3.5 h-3.5" />} title="Scenario Lab" />
             <div className="grid grid-cols-2 gap-1.5">
               <motion.button
@@ -1068,7 +1068,7 @@ export default function App() {
           </GlowCard>
 
           {/* Connected App Mode (Demo Site / GitHub Repo + Setup Stages + Alerts) */}
-          <GlowCard className="p-3 space-y-2">
+          <GlowCard className="p-3 space-y-2 shrink-0">
             <SectionHeader
               icon={<Zap className="w-3.5 h-3.5" />}
               title="Connected App (EXPERIMENTAL)"
@@ -1386,7 +1386,7 @@ export default function App() {
           </GlowCard>
 
           {/* Input Firewall */}
-          <GlowCard className="p-3">
+          <GlowCard className="p-3 shrink-0">
             <SectionHeader icon={<Lock className="w-3.5 h-3.5" />} title="Input Firewall" />
             {inputFirewallEvents.length === 0 ? (
               <p className="font-mono text-[11px] text-slate-600 italic">Awaiting untrusted artifact…</p>
@@ -1414,7 +1414,7 @@ export default function App() {
           </GlowCard>
 
           {/* Approvals */}
-          <GlowCard className="p-3">
+          <GlowCard className="p-3 shrink-0">
             <SectionHeader icon={<Eye className="w-3.5 h-3.5" />} title="Approvals Queue" />
             {!runDetail?.pending_approval ? (
               <p className="font-mono text-[11px] text-slate-600 italic">No pending approvals.</p>
@@ -1445,7 +1445,7 @@ export default function App() {
           </GlowCard>
 
           {/* System Info + Config */}
-          <GlowCard className="p-3">
+          <GlowCard className="p-3 shrink-0">
             <div className="flex items-center justify-between mb-3">
               <SectionHeader icon={<Cpu className="w-3.5 h-3.5" />} title="System" />
               <button
