@@ -339,10 +339,10 @@ async def execute_run_async(
                 ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
             )
 
-            # The demo runs on the host-side subprocess path today. Be honest
-            # in the UI: this is the WEAK sandbox, not Docker.
-            sandbox = SandboxRunner(mode="subprocess")
-            managed.sandbox_strength = "WEAK"
+            sandbox = SandboxRunner(mode="docker")
+            managed.sandbox_strength = (
+                "STRONG" if await sandbox.docker_available_async() else "WEAK"
+            )
 
             allowed_read = set((repo_profile or {}).get("allowed_read_dirs", ["src", "tests", "logs"]))
             allowed_write = set((repo_profile or {}).get("allowed_write_dirs", ["src"]))
@@ -404,6 +404,7 @@ async def execute_run_async(
                 managed.steps = eng_state.total_steps
                 managed.tokens = cost_tracker.total_tokens
                 managed.usd = round(cost_tracker.total_usd, 5)
+                managed.sandbox_strength = toolkit.last_sandbox_strength
                 managed.phase = eng_state.phase.value
                 if ev.event_type in {
                     "llm_call", "llm_error", "parse_error", "phase_change", "tool_call",
@@ -435,6 +436,7 @@ async def execute_run_async(
             )
 
             state = await engine.run(planner_summary)
+            managed.sandbox_strength = toolkit.last_sandbox_strength
 
             if managed.cancelled:
                 return

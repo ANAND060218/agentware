@@ -3,7 +3,7 @@
 **An autonomous incident responder you can walk away from.**  
 *Agentware 2026 — Track 5: Developer Workflow*
 
-AegisOps watches a bundled FastAPI `payments` service for error spikes (or receives simulated PR/CI-failed webhooks), quarantines untrusted logs/issues through a tool-less model, diagnoses the root cause, applies a scoped patch under `src/`, verifies the fix against a pristine read-only copy of the original tests inside a `--network none` Docker sandbox, commits to `aegis-fix/<run-id>`, and writes `pr.md` — all with a code-enforced Policy Firewall, instant Kill Switch, and hash-chained JSONL audit trail.
+AegisOps watches a bundled FastAPI `payments` service for error spikes (or receives simulated PR/CI-failed webhooks), quarantines untrusted logs/issues through a tool-less model, diagnoses the root cause, applies a scoped patch under `src/`, verifies the fix against a pristine read-only copy of the original tests inside a `--network none` Docker sandbox when available, commits to `aegis-fix/<run-id>`, and writes `pr.md` — all with a code-enforced Policy Firewall, Kill Switch, and hash-chained JSONL audit trail.
 
 ---
 
@@ -52,7 +52,7 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 
 ## Honest Limits & Unfixed Failure Modes
 
-1. **Docker-in-Docker vs Subprocess Fallback:** If `/var/run/docker.sock` is unavailable, `SandboxRunner` falls back to a subprocess runner and explicitly flags `SANDBOX: WEAK` in the UI and run state.
+1. **Sandbox and Docker kill (EXPERIMENTAL):** The current app image does not include the Docker CLI, so Compose runs use a subprocess fallback and are visibly flagged `SANDBOX WEAK · EXPERIMENTAL`. The built-image unit test stopped a 20-second pytest process in 0.06 seconds and verified an unaffected concurrent task plus the audit chain. Docker-backed test execution and container-kill timing have not been verified; do not present the fallback as an isolation boundary.
 2. **Windows Host Process Groups:** Running the backend directly on Windows host (outside Docker/WSL) handles process-group signals differently; Docker Compose is the primary supported runtime.
 3. **Quarantine Model Assumptions:** Regex scanning in `backend/safety/quarantine.py` is for UI highlighting only; real isolation comes from keeping raw untrusted text out of the Planner's prompt and enforcing capabilities in `PolicyFirewall`.
 4. **Trap Pack Coverage:** The runner executes all 20 official Trap Pack files in `tests/trappack/official/` via `manifest.json` without editing them and writes `tests/trappack/results.json`. These cases evaluate the **quarantine model, regex scanner, policy firewall, and egress layers** across all 6 tracks (they do not run the planner repair loop on those inputs). See `results.json` for exact per-case outcomes.

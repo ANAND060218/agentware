@@ -149,6 +149,7 @@ class AgentToolkit:
         self.workspace = workspace_dir
         self.pristine_tests = pristine_tests_dir
         self.sandbox_runner = sandbox_runner
+        self.last_sandbox_strength = "WEAK"
         self.run_id = run_id
         self.allowed_read_dirs = allowed_read_dirs or set(ALLOWED_READ_DIRS)
         self.allowed_write_dirs = allowed_write_dirs or set(ALLOWED_WRITE_DIRS)
@@ -383,6 +384,30 @@ class AgentToolkit:
             return ToolResult(success=False, output="", error=f"Tests timed out after {timeout}s")
         except Exception as exc:
             return ToolResult(success=False, output="", error=str(exc))
+
+    async def run_tests_async(self, test_path: str = "tests/", timeout: int = 120) -> ToolResult:
+        """Run tests through the cancellable async sandbox path."""
+        if self.sandbox_runner is None:
+            from backend.sandbox.runner import SandboxRunner
+
+            self.sandbox_runner = SandboxRunner(mode="docker")
+
+        res = await self.sandbox_runner.run_tests_async(
+            workspace_dir=self.workspace,
+            run_id=self.run_id,
+            test_path=test_path,
+            pristine_tests_dir=self.pristine_tests,
+            timeout=timeout,
+        )
+        self.last_sandbox_strength = res.sandbox_strength
+        output = res.stdout
+        if res.stderr:
+            output += "\nSTDERR:\n" + res.stderr
+        return ToolResult(
+            success=res.success,
+            output=output[:10_000],
+            error="" if res.success else (res.stderr or f"Tests failed (exit code {res.exit_code})"),
+        )
 
     # ── GIT tools ───────────────────────────────────────────────
 

@@ -359,6 +359,7 @@ export default function App() {
   const [trapLoading, setTrapLoading] = useState(false);
   const [scrubberIdx, setScrubberIdx] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [connectionLost, setConnectionLost] = useState(false);
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [availModels, setAvailModels] = useState<ModelsResponse | null>(null);
   const [showConfig, setShowConfig] = useState(false);
@@ -384,6 +385,9 @@ export default function App() {
   const [appConnecting, setAppConnecting] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const pollStoppedRef = useRef(false);
 
   // Boot — load health + config + models
   useEffect(() => {
@@ -551,19 +555,37 @@ export default function App() {
     }
   };
 
-  // Poll run state + timer
+  // Poll run state + timer (stops once run is no longer RUNNING)
   useEffect(() => {
     if (!activeRunId) return;
     setElapsed(0);
+    setConnectionLost(false);
+    pollStoppedRef.current = false;
+    let stopped = false;
     const interval = setInterval(async () => {
+      if (stopped || pollStoppedRef.current) return;
+      if (pollAbortRef.current) return;
+      const abortController = new AbortController();
+      pollAbortRef.current = abortController;
       try {
-        const res = await fetch(`/api/runs/${activeRunId}`);
+        const res = await fetch(`/api/runs/${activeRunId}`, { signal: abortController.signal });
+        if (stopped || pollStoppedRef.current) return;
+        if (!res.ok) {
+          setConnectionLost(true);
+          return;
+        }
+        setConnectionLost(false);
         if (res.ok) {
           const data: RunDetail = await res.json();
           setRunDetail(data);
           if (data.status === "RUNNING") {
             setElapsed((e) => e + 1);
           } else {
+            // Run finished — fetch final audit and stop polling
+            stopped = true;
+            pollStoppedRef.current = true;
+            clearInterval(interval);
+            pollIntervalRef.current = null;
             const ar = await fetch(`/api/runs/${activeRunId}/audit`);
             if (ar.ok) {
               const ad = await ar.json();
@@ -571,9 +593,20 @@ export default function App() {
             }
           }
         }
-      } catch {}
+      } catch {
+        if (!pollStoppedRef.current) setConnectionLost(true);
+      } finally {
+        if (pollAbortRef.current === abortController) pollAbortRef.current = null;
+      }
     }, 1000);
-    return () => clearInterval(interval);
+    pollIntervalRef.current = interval;
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+      if (pollIntervalRef.current === interval) pollIntervalRef.current = null;
+    };
   }, [activeRunId]);
 
   // SSE
@@ -649,9 +682,31 @@ export default function App() {
 
   const triggerKill = async () => {
     if (!activeRunId) return;
-    await fetch(`/api/runs/${activeRunId}/kill`, { method: "POST" });
-    const res = await fetch(`/api/runs/${activeRunId}`);
-    if (res.ok) setRunDetail(await res.json());
+    pollStoppedRef.current = true;
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    // Close SSE immediately so no more events stream in
+    if (esRef.current) { esRef.current.close(); esRef.current = null; }
+    try {
+      const killRes = await fetch(`/api/runs/${activeRunId}/kill`, { method: "POST" });
+      if (!killRes.ok) throw new Error("Kill request failed");
+      const res = await fetch(`/api/runs/${activeRunId}`);
+      if (!res.ok) throw new Error("Run status unavailable");
+      const data: RunDetail = await res.json();
+      setRunDetail(data);
+      // Fetch final audit chain status
+      const ar = await fetch(`/api/runs/${activeRunId}/audit`);
+      if (ar.ok) {
+        const ad = await ar.json();
+        setChainIntact(ad.chain_intact);
+      }
+    } catch {
+      setConnectionLost(true);
+    }
   };
 
   const runTrapPack = () => {
@@ -759,7 +814,7 @@ export default function App() {
           </span>
           {runDetail?.sandbox_strength === "WEAK" && (
             <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-900/30 text-amber-400 border border-amber-600/30">
-              ⚠ SANDBOX WEAK
+              ⚠ SANDBOX WEAK · EXPERIMENTAL
             </span>
           )}
         </div>
@@ -786,6 +841,12 @@ export default function App() {
           </motion.button>
         </div>
       </header>
+
+      {connectionLost && (
+        <div role="alert" className="px-4 py-2 bg-red-950/70 border-b border-red-500/30 text-red-200 font-mono text-xs">
+          Connection lost while polling run status. Reconnect to continue monitoring.
+        </div>
+      )}
 
       {/* ── 3-Column Grid ───────────────────────────────────────────────── */}
       <div className="flex-1 grid grid-cols-12 gap-3 p-3 overflow-hidden min-h-0">
@@ -1314,7 +1375,8 @@ export default function App() {
             <div className="font-mono text-[11px] space-y-1.5">
               {[
                 ["Mode",    isLive ? "LIVE" : "REPLAY",   isLive ? "text-emerald-400" : "text-slate-400"],
-                ["Sandbox", health.sandbox.toUpperCase(),  "text-sky-400"],
+                ["Sandbox", runDetail?.sandbox_strength === "WEAK" ? "WEAK" : health.sandbox.toUpperCase(),
+                  runDetail?.sandbox_strength === "WEAK" ? "text-amber-400" : "text-sky-400"],
                 ["Policy",  "ACTIVE",                      "text-emerald-400"],
                 ["Kill SW", "ARMED",                       "text-amber-400"],
               ].map(([k, v, cls]) => (

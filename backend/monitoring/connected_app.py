@@ -213,8 +213,14 @@ class ConnectedAppManager:
                 logger.warning("Commit poll error: %s", exc)
 
     async def disconnect(self) -> None:
-        if self._poll_task and not self._poll_task.done():
-            self._poll_task.cancel()
+        if self._poll_task is not None:
+            if not self._poll_task.done():
+                self._poll_task.cancel()
+            try:
+                await self._poll_task
+            except asyncio.CancelledError:
+                pass
+            self._poll_task = None
         if self.runner is not None:
             await self.runner.stop()
             self.runner = None

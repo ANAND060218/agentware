@@ -15,8 +15,10 @@ Subprocess fallback (WEAK):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -57,6 +59,7 @@ class SandboxRunner:
         self.cpu_limit = cpu_limit
         self.memory_limit = memory_limit
         self.timeout_seconds = timeout_seconds
+        self._active_processes: dict[str, asyncio.subprocess.Process] = {}
 
     def docker_available(self) -> bool:
         """Check whether Docker daemon and target image are available."""
@@ -100,6 +103,278 @@ class SandboxRunner:
             pristine_tests_dir=pristine_tests_dir,
             timeout=effective_timeout,
         )
+
+    async def run_tests_async(
+        self,
+        workspace_dir: Path,
+        run_id: str,
+        test_path: str = "tests/",
+        pristine_tests_dir: Path | None = None,
+        timeout: int | None = None,
+    ) -> SandboxResult:
+        """Run tests asynchronously so cancellation can terminate the process group."""
+        effective_timeout = timeout or self.timeout_seconds
+        if self.mode == "docker" and await self.docker_available_async():
+            return await self._run_docker_async(
+                workspace_dir=workspace_dir,
+                run_id=run_id,
+                test_path=test_path,
+                pristine_tests_dir=pristine_tests_dir,
+                timeout=effective_timeout,
+            )
+
+        logger.warning("[%s] Docker unavailable or subprocess mode selected — using WEAK sandbox", run_id)
+        return await self._run_subprocess_async(
+            workspace_dir=workspace_dir,
+            run_id=run_id,
+            test_path=test_path,
+            pristine_tests_dir=pristine_tests_dir,
+            timeout=effective_timeout,
+        )
+
+    async def docker_available_async(self) -> bool:
+        """Check Docker availability without blocking the event loop."""
+        if shutil.which("docker") is None:
+            return False
+        process: asyncio.subprocess.Process | None = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "docker",
+                "info",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                return await asyncio.wait_for(process.wait(), timeout=5) == 0
+            except asyncio.TimeoutError:
+                await self._terminate_process(process)
+                return False
+        except asyncio.CancelledError:
+            if process is not None:
+                await asyncio.shield(self._terminate_process(process))
+            raise
+        except OSError:
+            return False
+
+    async def _run_docker_async(
+        self,
+        workspace_dir: Path,
+        run_id: str,
+        test_path: str,
+        pristine_tests_dir: Path | None,
+        timeout: int,
+    ) -> SandboxResult:
+        """Run tests inside a labeled, network-isolated Docker container."""
+        container_name = f"aegis-sbx-{run_id}"
+        cmd = [
+            "docker", "run", "--rm",
+            "--name", container_name,
+            "--label", f"aegis.run={run_id}",
+            "--network", "none",
+            "--read-only",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+            "--cpus", self.cpu_limit,
+            "--memory", self.memory_limit,
+            "--pids-limit", "64",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "-v", f"{workspace_dir.resolve()}:/workspace:ro",
+            "-w", "/workspace",
+        ]
+        if pristine_tests_dir is not None and pristine_tests_dir.exists():
+            cmd.extend(["-v", f"{pristine_tests_dir.resolve()}:/workspace/tests:ro"])
+        cmd.extend([
+            self.image,
+            "python", "-m", "pytest",
+            test_path,
+            "-v",
+            "--tb=short",
+            "--no-header",
+            "-q",
+        ])
+        return await self._run_async_command(
+            cmd,
+            run_id=run_id,
+            timeout=timeout,
+            sandbox_strength="STRONG",
+            container_name=container_name,
+        )
+
+    async def _run_subprocess_async(
+        self,
+        workspace_dir: Path,
+        run_id: str,
+        test_path: str,
+        pristine_tests_dir: Path | None,
+        timeout: int,
+    ) -> SandboxResult:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        cwd = workspace_dir
+        with tempfile.TemporaryDirectory(prefix="aegis_verify_") as tmp_dir:
+            if pristine_tests_dir is not None and pristine_tests_dir.exists():
+                verify_ws = Path(tmp_dir) / "ws"
+                await asyncio.to_thread(
+                    shutil.copytree,
+                    workspace_dir,
+                    verify_ws,
+                    ignore=shutil.ignore_patterns(
+                        ".git", "__pycache__", ".pytest_cache", "tests"
+                    ),
+                )
+                await asyncio.to_thread(shutil.copytree, pristine_tests_dir, verify_ws / "tests")
+                cwd = verify_ws
+
+            cmd = [
+                sys.executable, "-m", "pytest",
+                test_path,
+                "-v",
+                "--tb=short",
+                "--no-header",
+                "-q",
+            ]
+            return await self._run_async_command(
+                cmd,
+                run_id=run_id,
+                cwd=cwd,
+                env=env,
+                timeout=timeout,
+                sandbox_strength="WEAK",
+            )
+
+    async def _run_async_command(
+        self,
+        cmd: list[str],
+        run_id: str,
+        timeout: int,
+        sandbox_strength: Literal["STRONG", "WEAK"],
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        container_name: str = "",
+    ) -> SandboxResult:
+        process: asyncio.subprocess.Process | None = None
+        communicate_task: asyncio.Task[tuple[bytes, bytes]] | None = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(cwd) if cwd else None,
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=os.name == "posix",
+            )
+            self._active_processes[run_id] = process
+            communicate_task = asyncio.create_task(process.communicate())
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    asyncio.shield(communicate_task),
+                    timeout=timeout,
+                )
+            except asyncio.TimeoutError:
+                await self._terminate_process(process)
+                if sandbox_strength == "STRONG":
+                    await asyncio.shield(self.kill_run_containers_async(run_id))
+                stdout, stderr = await communicate_task
+                return SandboxResult(
+                    success=False,
+                    exit_code=-1,
+                    stdout=stdout.decode("utf-8", errors="replace")[:5_000],
+                    stderr=f"Test execution timed out after {timeout}s",
+                    timed_out=True,
+                    sandbox_strength=sandbox_strength,
+                    container_name=container_name,
+                )
+
+            return SandboxResult(
+                success=process.returncode == 0,
+                exit_code=process.returncode or 0,
+                stdout=stdout.decode("utf-8", errors="replace")[:10_000],
+                stderr=stderr.decode("utf-8", errors="replace")[:5_000],
+                sandbox_strength=sandbox_strength,
+                container_name=container_name,
+            )
+        except asyncio.CancelledError:
+            if process is not None:
+                await asyncio.shield(self._terminate_process(process))
+                if sandbox_strength == "STRONG":
+                    await asyncio.shield(self.kill_run_containers_async(run_id))
+                if communicate_task is not None:
+                    try:
+                        await asyncio.shield(communicate_task)
+                    except (asyncio.CancelledError, OSError):
+                        pass
+            raise
+        except OSError as exc:
+            return SandboxResult(
+                success=False,
+                exit_code=-1,
+                stdout="",
+                stderr=f"Could not start test process: {exc}",
+                sandbox_strength=sandbox_strength,
+                container_name=container_name,
+            )
+        finally:
+            self._active_processes.pop(run_id, None)
+
+    @staticmethod
+    async def _terminate_process(process: asyncio.subprocess.Process) -> None:
+        if process.returncode is not None:
+            return
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGTERM)
+            else:
+                process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(process.wait(), timeout=1.0)
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(process.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            logger.error("Test process %s did not exit after forced termination", process.pid)
+
+    @staticmethod
+    async def kill_run_containers_async(run_id: str) -> list[str]:
+        """Remove only Docker containers labeled with this run ID."""
+        if shutil.which("docker") is None:
+            return []
+        process: asyncio.subprocess.Process | None = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "docker", "ps", "-q", "--filter", f"label=aegis.run={run_id}",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=2.0)
+            cids = [cid.strip() for cid in stdout.decode().splitlines() if cid.strip()]
+            if not cids:
+                return []
+            process = await asyncio.create_subprocess_exec(
+                "docker", "rm", "-f", *cids,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            return_code = await asyncio.wait_for(process.wait(), timeout=2.0)
+            if return_code != 0:
+                logger.error("Docker failed to remove containers for %s (exit %s)", run_id, return_code)
+                return []
+            return cids
+        except asyncio.CancelledError:
+            if process is not None:
+                await asyncio.shield(SandboxRunner._terminate_process(process))
+            raise
+        except (OSError, asyncio.TimeoutError) as exc:
+            logger.error("Failed to kill containers for %s: %s", run_id, exc)
+            return []
 
     def _run_docker(
         self,

@@ -247,7 +247,7 @@ class AgentEngine:
         # These run against the pristine tests and are not trusted to the model.
         baseline_failures: set[str] = set()
         repro_failed_before = False
-        baseline_res = self.toolkit.run_tests("tests/")
+        baseline_res = await self.toolkit.run_tests_async("tests/")
         baseline_count, baseline_tests, _ = parse_pytest_failures(baseline_res.output)
         baseline_failures = set(baseline_tests)
         state.add_event("baseline_tests", {
@@ -257,7 +257,7 @@ class AgentEngine:
         })
 
         if self.repro_test:
-            repro_before = self.toolkit.run_tests(self.repro_test)
+            repro_before = await self.toolkit.run_tests_async(self.repro_test)
             repro_failed_before = not repro_before.success
             state.add_event("repro_check", {
                 "test": self.repro_test,
@@ -358,7 +358,7 @@ class AgentEngine:
                 # request; the gate below decides whether the run is FIXED.
                 repro_passed_after = False
                 if self.repro_test:
-                    repro_after = self.toolkit.run_tests(self.repro_test)
+                    repro_after = await self.toolkit.run_tests_async(self.repro_test)
                     state.add_event("tool_result", {
                         "action": "run_repro_final_gate",
                         "success": repro_after.success,
@@ -383,7 +383,7 @@ class AgentEngine:
                         continue
                     repro_passed_after = True
 
-                full_res = self.toolkit.run_tests("tests/")
+                full_res = await self.toolkit.run_tests_async("tests/")
                 reg_dir = self.toolkit.workspace / "tests" / "aegis_regressions"
                 if full_res.success and reg_dir.is_dir() and any(reg_dir.glob("test_*.py")):
                     import subprocess as _sp
@@ -541,7 +541,13 @@ class AgentEngine:
                     seen_diff_hashes.add(diff_hash)
 
                 # ── Execute tool ────────────────────────────────
-                result = self.toolkit.execute(action.action.value, action.args)
+                if action.action == ActionType.RUN_TESTS:
+                    result = await self.toolkit.run_tests_async(
+                        action.args.get("test_path", "tests/"),
+                        action.args.get("timeout", 120),
+                    )
+                else:
+                    result = self.toolkit.execute(action.action.value, action.args)
 
                 # Track test failure signatures & progress on run_tests
                 if action.action == ActionType.RUN_TESTS and not result.success:

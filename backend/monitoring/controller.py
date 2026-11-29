@@ -98,13 +98,13 @@ class RunController:
         self.bus.publish(run_id, event)
         return event
 
-    def kill_run(self, run_id: str, reason: str = "Kill switch activated") -> dict[str, Any]:
+    async def kill_run(self, run_id: str, reason: str = "Kill switch activated") -> dict[str, Any]:
         """Immediately stop a single run without affecting any other run."""
         if run_id == "all":
             killed = []
             for rid in list(self.runs.keys()):
                 if self.runs[rid].status == "RUNNING":
-                    killed.append(self.kill_run(rid, reason=reason))
+                    killed.append(await self.kill_run(rid, reason=reason))
             return {"killed": killed}
 
         managed = self.runs.get(run_id)
@@ -118,12 +118,21 @@ class RunController:
         managed.status = "KILLED"
         managed.stop_reason = "KILLED"
 
-        # Cancel in-flight asyncio task
-        if managed.task is not None and not managed.task.done():
-            managed.task.cancel()
+        task = managed.task
+        if task is not None and not task.done():
+            task.cancel()
 
-        # Kill any Docker sandbox containers for this run_id ONLY
-        killed_containers = SandboxRunner.kill_run_containers(run_id)
+        cleanup_task = asyncio.create_task(SandboxRunner.kill_run_containers_async(run_id))
+        wait_tasks = {cleanup_task}
+        if task is not None:
+            wait_tasks.add(task)
+        done, pending = await asyncio.wait(wait_tasks, timeout=2.5)
+        if cleanup_task in done:
+            killed_containers = cleanup_task.result()
+        else:
+            cleanup_task.cancel()
+            killed_containers = []
+            logger.error("[%s] Container cleanup did not finish within 2.5 seconds", run_id)
 
         # Record KILLED audit event
         self.emit(
@@ -134,5 +143,7 @@ class RunController:
             data={"reason": "KILLED", "detail": reason, "containers_killed": killed_containers},
             policy_decision="STOP",
         )
+        if task in pending:
+            logger.error("[%s] Run task did not stop within 2.5 seconds", run_id)
         logger.warning("[%s] KILLED (%s); containers removed: %s", run_id, reason, killed_containers)
         return {"run_id": run_id, "status": "KILLED", "containers_killed": killed_containers}

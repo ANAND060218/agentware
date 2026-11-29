@@ -169,7 +169,7 @@ async def run_audit(run_id: str):
 @router.post("/runs/{run_id}/kill")
 async def kill_run(run_id: str):
     """Trigger immediate kill switch."""
-    return controller.kill_run(run_id, reason="API kill switch")
+    return await controller.kill_run(run_id, reason="API kill switch")
 
 
 # ── Approvals ───────────────────────────────────────────────────────
@@ -878,7 +878,7 @@ async def run_console_command(run_id: str, req: ConsoleCommandRequest):
     )
 
     if res.command == "stop":
-        return controller.kill_run(run_id, reason="Operator console stop")
+        return await controller.kill_run(run_id, reason="Operator console stop")
     if res.command == "explain-last-action":
         events = r.audit.read_events()
         last = events[-2] if len(events) >= 2 else (events[-1] if events else {})

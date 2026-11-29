@@ -86,10 +86,17 @@ class ConnectedAppRunner:
         """Kill the running app immediately."""
         if self._tail_task and not self._tail_task.done():
             self._tail_task.cancel()
+            try:
+                await self._tail_task
+            except asyncio.CancelledError:
+                pass
+        self._tail_task = None
         if self.process and self.process.returncode is None:
             self.process.terminate()
             try:
                 await asyncio.wait_for(self.process.wait(), timeout=3.0)
             except asyncio.TimeoutError:
                 self.process.kill()
+                await asyncio.wait_for(self.process.wait(), timeout=1.0)
+        self.process = None
         self.status = "STOPPED"

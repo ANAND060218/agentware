@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(app_manager.start(wait=False))
 
     # Start background LogWatcher for zero-click autonomous incident detection
-    from backend.api.routes import controller
+    from backend.api.routes import _connected_app, controller
 
     async def on_log_spike(snippet: str) -> str:
         run_id = f"run_{uuid.uuid4().hex[:8]}"
@@ -103,6 +103,10 @@ async def lifespan(app: FastAPI):
             await watcher_task
         except asyncio.CancelledError:
             pass
+        try:
+            await _connected_app.disconnect()
+        except Exception:
+            logger.exception("Failed to stop Connected App during shutdown")
         try:
             await app_manager.stop()
         except Exception:

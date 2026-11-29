@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from unittest.mock import patch
 
 import pytest
 
 from backend.db.audit import AuditLogger, verify_audit_chain
 from backend.monitoring.controller import RunController
+from backend.sandbox.runner import SandboxRunner
 
 
 class TestHashChainedAudit:
@@ -59,12 +61,21 @@ class TestKillSwitchIsolation:
 
         await asyncio.sleep(0.05)
 
-        with patch("backend.monitoring.controller.SandboxRunner.kill_run_containers", return_value=["aegis-sbx-run_a"]) as mock_kill:
-            res = ctrl.kill_run("run_a", reason="Operator pressed KILL")
+        container_cleanup_calls: list[str] = []
+
+        async def kill_containers(run_id: str) -> list[str]:
+            container_cleanup_calls.append(run_id)
+            return ["aegis-sbx-run_a"]
+
+        with patch(
+            "backend.monitoring.controller.SandboxRunner.kill_run_containers_async",
+            new=kill_containers,
+        ):
+            res = await ctrl.kill_run("run_a", reason="Operator pressed KILL")
 
         assert res["status"] == "KILLED"
         assert res["containers_killed"] == ["aegis-sbx-run_a"]
-        mock_kill.assert_called_once_with("run_a")
+        assert container_cleanup_calls == ["run_a"]
 
         # Yield to let cancellation propagate
         await asyncio.sleep(0.05)
@@ -76,6 +87,8 @@ class TestKillSwitchIsolation:
         assert run_b.status == "RUNNING"
         assert run_b.task.done() is False
         run_b.task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run_b.task
 
         # Verify run_a audit chain is intact and ends with KILLED
         verify_res = verify_audit_chain(run_a.audit.jsonl_path)
@@ -83,3 +96,45 @@ class TestKillSwitchIsolation:
         events = run_a.audit.read_events()
         assert events[-1]["type"] == "stop"
         assert events[-1]["data"]["reason"] == "KILLED"
+
+    @pytest.mark.asyncio
+    async def test_killing_active_pytest_process_terminates_only_that_run(self, tmp_path):
+        ctrl = RunController(traces_dir=tmp_path / "traces")
+        run_a = ctrl.register_run("run_process_a", scenario="s1")
+        run_b = ctrl.register_run("run_process_b", scenario="s2")
+        workspace = tmp_path / "repo"
+        tests_dir = workspace / "tests"
+        tests_dir.mkdir(parents=True)
+        (tests_dir / "test_slow.py").write_text(
+            "import time\n\ndef test_waits():\n    time.sleep(20)\n",
+            encoding="utf-8",
+        )
+        sandbox = SandboxRunner(mode="subprocess", timeout_seconds=30)
+
+        run_a.task = asyncio.create_task(
+            sandbox.run_tests_async(workspace, "run_process_a", "tests/test_slow.py")
+        )
+        concurrent_run = asyncio.create_task(asyncio.sleep(30))
+        deadline = asyncio.get_running_loop().time() + 5
+        while "run_process_a" not in sandbox._active_processes:
+            if asyncio.get_running_loop().time() >= deadline:
+                pytest.fail("pytest subprocess did not start")
+            await asyncio.sleep(0.01)
+
+        process = sandbox._active_processes["run_process_a"]
+        started = time.monotonic()
+        await ctrl.kill_run("run_process_a", reason="test process kill")
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(run_a.task, timeout=3)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 3
+        assert process.returncode is not None
+        assert run_a.status == "KILLED"
+        assert run_b.status == "RUNNING"
+        assert not concurrent_run.done()
+        assert verify_audit_chain(run_a.audit.jsonl_path).valid is True
+
+        concurrent_run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await concurrent_run
