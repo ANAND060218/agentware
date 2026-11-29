@@ -786,7 +786,9 @@ export default function App() {
   }, [events, scrubberIdx]);
 
   const avatarState: AvatarState = useMemo(() => {
-    if (!runDetail) return appStatus?.stage === "WATCHING" ? "IDLE" : "SLEEP";
+    if (!runDetail) {
+      return !appStatus || appStatus.stage === "IDLE" || appStatus.stage === "WATCHING" ? "IDLE" : "SLEEP";
+    }
     if (runDetail.status === "KILLED" || runDetail.stop_reason === "KILLED") return "KILLED";
     if (runDetail.stop_reason === "FIXED") return "FIXED";
     if (runDetail.stop_reason === "REFUSED_BY_POLICY") return "BLOCKED";
@@ -930,13 +932,8 @@ export default function App() {
       {/* ── Top Bar ─────────────────────────────────────────────────────── */}
       <header className="min-h-14 border-b border-white/5 bg-[#080c12]/90 backdrop-blur-md px-5 py-2 flex flex-wrap items-center justify-between gap-3 z-10">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {/* Animated logo */}
           <div className="relative w-7 h-7">
-            <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="14" cy="14" r="13" stroke="#f59e0b" strokeWidth="1.5" opacity="0.6" />
-              <path d="M14 4 L6 8 L6 16 Q14 22 22 16 L22 8 Z" fill="#f59e0b" opacity="0.85" />
-              <text x="10" y="17" fontSize="8" fill="white" fontWeight="bold">A</text>
-            </svg>
+            <img src="/assets/avatar/logo.webp" alt="" className="h-full w-full object-contain" />
             <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#080c12]">
               <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-75" />
             </span>

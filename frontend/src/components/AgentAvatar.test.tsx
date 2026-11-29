@@ -18,4 +18,11 @@ describe("AgentAvatar", () => {
     expect(markup).toContain('src="/assets/avatar/sleep.webp"');
     expect(markup).toContain("Standing by");
   });
+
+  it("uses the ideal pose while idle", () => {
+    const markup = renderToStaticMarkup(createElement(AgentAvatar, { state: "IDLE" }));
+
+    expect(markup).toContain('src="/assets/avatar/idle.webp"');
+    expect(markup).toContain("Watching for incidents");
+  });
 });
