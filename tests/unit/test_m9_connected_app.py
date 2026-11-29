@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -12,6 +13,7 @@ from backend.monitoring.connected_app import ConnectedAppManager
 from backend.monitoring.repo_connector import _enforce_tree_safety, clone_or_copy_repo, validate_repo_source
 from backend.policy import PolicyDecision, PolicyFirewall
 from backend.sandbox.env_builder import build_app_image, detect_python_deps
+from backend.sandbox.app_runner import ConnectedAppRunner
 
 
 class TestConnectedAppManager:
@@ -78,6 +80,23 @@ class TestEnvBuilder:
         res = build_app_image(empty)
         assert res.ok is False
         assert res.stop_reason == "UNSUPPORTED_REPO"
+
+
+class TestConnectedAppStartup:
+    def test_loads_entrypoint_and_health_path_from_aegis_config(self, tmp_path):
+        (tmp_path / ".aegis.yml").write_text(
+            "run_command: uvicorn src.app:app --host 127.0.0.1 --port 8081\n"
+            "health_path: /health\n",
+            encoding="utf-8",
+        )
+        runner = ConnectedAppRunner(tmp_path, port=8081)
+
+        argv, health_path = runner._load_config()
+
+        assert health_path == "/health"
+        assert argv[0] == sys.executable
+        assert argv[1:3] == ["-m", "uvicorn"]
+        assert "src.app:app" in argv
 
 
 class TestRegressionTestGuard:

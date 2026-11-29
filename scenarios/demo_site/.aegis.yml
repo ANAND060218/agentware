@@ -1,5 +1,7 @@
 test_command: pytest tests/
 app_entrypoint: uvicorn src.app:app --host 127.0.0.1 --port 8081
+run_command: uvicorn src.app:app --host 127.0.0.1 --port 8081
+health_path: /health
 writable_dirs:
   - src
   - tests/aegis_regressions

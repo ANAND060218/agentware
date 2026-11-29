@@ -125,7 +125,13 @@ class ConnectedAppManager:
             port=8081,
             on_error_line=self._on_runtime_error,
         )
-        await self.runner.start()
+        started = await self.runner.start()
+        if not started:
+            self.stage = "ERROR"
+            self.error = self.runner.startup_error or "Configured app failed its startup health check."
+            self.stop_reason = "STARTUP_FAILED"
+            await self.runner.stop()
+            return self.status()
 
         # Stage 4: Watching (Flow A log tail + Flow B git ls-remote poller)
         self.stage = "WATCHING"
@@ -163,13 +169,19 @@ class ConnectedAppManager:
                 persist_dest=self.app_dir,
             )
             if managed.status == "FIXED" and self.auto_deploy and self.runner is not None:
-                await self.runner.start()
+                redeployed = await self.runner.start()
                 self.controller.emit(
                     run_id=run_id,
                     event_type="redeploy",
                     phase="REPORT",
                     actor="app_runner",
-                    data={"auto_deploy": True, "redeployed": True, "port": 8081},
+                    data={
+                        "auto_deploy": True,
+                        "redeployed": redeployed,
+                        "health_passed": redeployed,
+                        "port": 8081,
+                        "startup_error": self.runner.startup_error,
+                    },
                 )
             self.push_alert(managed.status, "FLOW_A", managed.report or managed.status, run_id=run_id)
 
@@ -235,6 +247,7 @@ class ConnectedAppManager:
             "last_sha": self.last_sha[:8] if self.last_sha else "",
             "auto_deploy": self.auto_deploy,
             "error": self.error,
+            "startup_error": self.runner.startup_error if self.runner else "",
             "stop_reason": self.stop_reason,
             "alerts": self.alerts[:10],
             "recent_logs": self.runner.recent_logs[-15:] if self.runner else [],
