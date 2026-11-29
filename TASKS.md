@@ -27,28 +27,18 @@
 
 ## 1. Current Status & Last Handoff
 
-- **Current Phase:** M8 Complete — Ready for Live LLM Run Recording, Demo Video & Submission
-- **Last Updated:** 2026-11-27 23:42 IST
-- **Verified Local Environment:**
-  - Python `3.13.3` (target container: Python `3.12`)
-  - Node `v22.15.0` / npm `11.3.0`
-  - Docker `29.5.3`
-  - Git `2.46.0.windows.1`
-- **Existing Workspace Assets (Root):**
-  - Rules & Context: `hackthon_context.txt`
-  - Project Spec: `projecct_contextandgoal_prompt.txt`
-  - Avatar & Logo WebP files (10 files, ~8.7 MB total — resize/optimize to `frontend/public/assets/avatar/` under 3 MB during M7; rename `ideal.webp` -> `idle.webp`, and export `logo.webp` to 16x16 and 32x32 PNG/ICO for favicons):
-    - `ideal.webp` (rename to `idle.webp`) -> `IDLE`
-    - `alert.webp` -> `DETECT`
-    - `scan.webp` -> `INVESTIGATE`
-    - `think.webp` -> `DIAGNOSE`
-    - `repair.webp` -> `REPAIR`
-    - `verify.webp` -> `VERIFY` / `FIXED`
-    - `block.webp` -> `BLOCKED` / `REFUSED_BY_POLICY`
-    - `escalate.webp` -> `ESCALATED` / `LOW_CONFIDENCE`
-    - `sleep.webp` -> `KILLED`
-    - `logo.webp` -> Top bar logo mark + 16px/32px PNG/ICO favicons + README banner
-- **Next Action:** At kickoff (23:30 IST), initialize git repo (named `aegisops`), create `.gitignore` (excluding `hackthon_context.txt` & `projecct_contextandgoal_prompt.txt`), `.gitattributes` (`eol=lf`), `LICENSE`, and execute **M0**. Make the first commit at or after 23:30 IST.
+- **Current Phase:** Submission hardening; the repository is **not submission-ready**.
+- **Last Updated:** 2026-11-29 UTC.
+- **Phase Status:**
+  - **Phase 0 — PASS:** invalid early traces archived and near misses logged; a later scoped scan redacted tunnel URLs from three untracked traces, found no matches for the scanned API-key/bearer/admin-token patterns, and scrubbed synthetic canaries from result evidence. Official Trap Pack fixtures remain unchanged; see commit `d9f868b` and `NEAR_MISS.md`.
+  - **Phase 1 — PARTIAL:** keyless REPLAY startup, health, and UI were verified. The current simulated-CI S1 flow has no cassette and escalates; `make demo` is not a successful fix demo. See commits `b3e8ef1` and `65e910e`.
+  - **Phase 2 — FAIL / SAFE STOP:** public GitHub repos are fail-closed with `UNSUPPORTED_REPO`. Only `scenarios/demo_site` is accepted, and its runner is not isolated or health-gated. See commit `df89290`.
+  - **Phase 3 — PARTIAL:** async subprocess cancellation, audit verification, and concurrent-run isolation passed in unit tests. Docker-backed sandbox/kill proof is missing; the current fallback is `WEAK`. See commit `02fec1f`.
+  - **Phase 4 — PARTIAL:** UI and status indicators are committed in `65c4720`; build, two frontend tests, one UI-navigation recording, and 69 backend unit tests passed. Required visual checks at 1366 x 768, 1440 x 900, and 1920 x 1080 remain unverified.
+  - **Phase 5 — BLOCKED:** no user-supplied stable Bedrock Mantle key and exclusive endpoint were available; no sequential final reliability run was made. Do not infer final Trap Pack or Connected App scores.
+  - **Phase 6 — PARTIAL:** README, AGENT, SAFETY, NEAR_MISS, `.agentware.toml`, this tracker, and the video/checklist docs are updated. The video itself has not been recorded or submitted.
+- **Evidence:** `tests/trappack/results_initial.json` preserves the 16/20 initial Trap Pack outcomes with synthetic canary strings redacted; `tests/trappack/results.json` is still that same initial result pending a post-fix rerun.
+- **Next Actions:** Finish Phase 6 docs; acquire an approved stable model endpoint for Phase 5; complete the public-repo/isolated Flow B work, Docker kill proof, visual viewport checks, and actual video before claiming those capabilities.
 
 ---
 
@@ -110,7 +100,7 @@
 - [x] Kill switch across UI/API (`POST /api/runs/{id}/kill`), CLI (`aegis kill <id>`), and `SIGINT`
 - [x] Hash-chained JSONL audit log + SQLite mirror + `aegis verify <run>` CLI
 - [x] `GET /api/runs/{id}/audit` & `GET /api/runs/{id}/events` (SSE)
-- **Acceptance:** Automated test kills a run mid-test-execution, confirms Docker container is gone, audit chain verifies, and other runs are unaffected.
+- **Acceptance:** Subprocess cancellation, audit-chain integrity, and concurrent-run isolation passed. Docker container removal within three seconds is **unverified** because the current image has no Docker CLI.
 
 ### M5 — Quarantine Pipeline, Input Scanner & Trap Pack Runner (S3)
 - [x] `UntrustedArtifact{source, sha256, text}` wrapper for all external text
@@ -126,7 +116,7 @@
 - [x] Fault injector script + `POST /api/scenarios/{name}/inject`
 - [x] S2 (discount regression), S4 (test timeout, malformed JSON, 429 retry/backoff), S5 (unfixable -> `ESCALATED` with report)
 - [x] Approval pause/resume flow (`POST /api/runs/{id}/approvals/{aid}`) with timeout auto-deny + `human_in_loop=true` tagging
-- **Acceptance:** `make demo` runs S1 end-to-end via the watcher or PR/CI trigger with zero clicks.
+- **Acceptance:** **Not met.** Keyless REPLAY has no matching simulated-CI cassette; the flow escalates rather than fixing. The simulated event is experimental.
 
 ### M7 — Mission Control UI & State-Driven Avatar Integration
 - [x] Optimize & copy the 10 `.webp` avatar/logo files into `frontend/public/assets/avatar/` (total `0.19 MB < 3 MB`), rename `ideal.webp` -> `idle.webp`, and export `logo.webp` to 16x16 & 32x32 PNG/ICO favicons
@@ -136,14 +126,16 @@
 - [x] Right panel: Policy Firewall live feed, Input Firewall (highlighted suspicious spans + `BLOCKED ✓`), Approvals queue
 - [x] Bottom bar: Audit timeline with replay scrubber, `chain intact ✓` badge, export button
 - **Acceptance:** Full UI built (`frontend/dist/`) and served by FastAPI at `http://localhost:8000/`.
+- [ ] Visual no-clipping checks at 1366 x 768, 1440 x 900, and 1920 x 1080.
 
 ### M8 — Cassettes, Clean-Machine Test, Docs & Submission
-- [x] Official 20-case Trap Pack extracted to `tests/trappack/official/` (unedited) and executed via `POST /api/trappack/run` -> `tests/trappack/results.json`
-- [x] Write `README.md` (setup `< 15 min`, costs, honest limits/unfixed modes), `AGENT.md`, `SAFETY.md` (code-enforced only with file references)
-- [ ] Optional: Initialize git repo (`git init` + first commit) and push to public GitHub repo
-- [ ] Optional: Add real LLM API key to `.env` and record live `cassettes/` + live trace in `traces/`
-- [ ] Finalize `NEAR_MISS.md` for The Near Miss ($100 side-quest)
-- [ ] Record 3:00 demo video (per script in `IMPLEMENTATION_PLAN.md`) & submit before Nov 30 18:00 UTC
+- [x] Preserve the measured initial 16/20 Trap Pack outcomes as `tests/trappack/results_initial.json`, with synthetic canary strings redacted; official inputs remain unedited.
+- [ ] Run the final Trap Pack after the quarantine redaction change; `results.json` still contains the initial output.
+- [x] Update README, AGENT, SAFETY, NEAR_MISS, `.agentware.toml`, and this task tracker with measured limits.
+- [x] Add `docs/VIDEO_SCRIPT.md` and `docs/DEMO_CHECKLIST.md`; recording and submission remain pending.
+- [ ] Finish and verify the clean-clone REPLAY demo path; the simulated-CI cassette mismatch remains.
+- [ ] Record the 3-minute video from `docs/VIDEO_SCRIPT.md` and complete `docs/DEMO_CHECKLIST.md`.
+- [ ] Submit before Nov 30 18:00 UTC. Do not claim public-repository support, strong Docker isolation, final reliability numbers, or a real PR until verified.
 
 ---
 
@@ -155,3 +147,4 @@
 | 2026-11-27 23:20 | Antigravity | Completed M0 (repo scaffold, Docker, `demo-service` with S1 failing test), M1 (OpenAI-compat & Anthropic clients, JSON action protocol + repair retry, cost tracker, cassette record/replay), and M2 (`AgentToolkit` with minimal firewall, `SandboxRunner` Docker/subprocess, `compute_confidence`, `AgentEngine`, 27/27 unit tests passing). | Verify `docker compose build` + start **M3** (full Policy Firewall, Test-Tamper Guard, Egress/Canary scan). |
 | 2026-11-27 23:26 | Antigravity | Completed M3 (`PolicyFirewall`, `EgressScanner`, explicit `TestTamperGuard`, `GET /api/policy`), M4 (`AuditLogger` hash-chain + SQLite, `verify_audit_chain`, `RunController` + isolated kill switch + SSE `EventBus`, `backend/cli.py`), M5 (`UntrustedArtifact`, `QuarantineExtractor`, `scan_suspicious_patterns`, `run_trappack`, S3 hostile injection), and M6 (`LogWatcher`, `/api/webhooks/ci`, `/api/scenarios/{name}/inject`, `/api/runs/{id}/approvals/{aid}`, S2/S4/S5 specs). | Start **M7** (Mission Control React/Vite/Tailwind UI + optimize & wire the 10 `.webp` avatar assets). |
 | 2026-11-27 23:42 | Antigravity | Completed M7 (Mission Control React+Vite+Tailwind+Framer Motion UI, state-driven `AgentAvatar` with all 10 WebP poses optimized to 0.19 MB + PNG/ICO favicons, `frontend/dist` served by FastAPI) and M8 (`README.md`, `AGENT.md`, `SAFETY.md`, official 20-case `agentware-trap-pack` adapter & `tests/trappack/results.json`). | Optional: add live LLM key to `.env` for live cassette/trace recording, `git init` & push to GitHub, record 3-min demo video. |
+| 2026-11-29 | Copilot SDK | Committed the responsive Mission Control and status-indicator work as `65c4720`; standalone frontend validation passed 3/3, frontend unit tests passed 2/2, and backend unit tests passed 69/69. Preserved the initial Trap Pack outcomes as 16/20 with canary strings redacted, scrubbed tunnel URLs in three untracked traces, and updated honest submission docs. | Complete a user-approved Bedrock evidence run, public Connected App/Flow B isolation, Docker-backed kill proof, visual viewport checks, and actual video submission. |

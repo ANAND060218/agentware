@@ -1,5 +1,5 @@
 [project]
 track = 5
 track_name = "Developer Workflow"
-pitch = "Autonomous incident responder that detects error spikes, diagnoses root cause, patches code, verifies with tests, and writes a PR — with a code-enforced policy firewall, kill switch, and hash-chained audit trail."
+pitch = "Hackathon prototype for the bundled demo service: detects incidents, attempts scoped fixes, and records local verification with a policy firewall, kill switch, and hash-chained audit trail. CI events are simulated; public GitHub repositories and real PR creation are not supported."
 team_size = 1
