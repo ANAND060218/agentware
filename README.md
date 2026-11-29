@@ -58,7 +58,7 @@ API keys are submitted only to this backend, saved to the local ignored `.env` w
 
 ## Mission Control Layout
 
-The desktop layout uses three columns at widths of 1100 CSS pixels and above; below that breakpoint, the panels stack and the page scrolls. The minimum target viewport for the judging presentation is 1366 x 768. Responsive viewport QA is **EXPERIMENTAL / UNVERIFIED**: visual no-clipping checks at 1366 x 768, 1440 x 900, and 1920 x 1080 have not yet been completed, so those sizes are targets, not verified guarantees.
+The desktop layout uses three columns at widths of 1100 CSS pixels and above; below that breakpoint, the panels stack and the page scrolls. The minimum target viewport for the judging presentation is 1366 x 768. Visual checks passed at 1366 x 768, 1440 x 900, and 1920 x 1080: no horizontal overflow, the avatar status text remains inside its card, and the left sidebar scrolls to the Connected App card at the first two sizes; at 1920 x 1080 all panels fit without sidebar scrolling.
 
 ---
 
@@ -78,4 +78,4 @@ The desktop layout uses three columns at widths of 1100 CSS pixels and above; be
 - Frontend unit suite: `npm test` -> **2 passed**.
 - Standalone frontend runtime plan: **3/3 passed** (build, recorded Diff & Tests UI flow, unit tests). The recorded flow checks UI navigation only; it does not prove a connected-repository repair.
 - Connected demo health gate: live `scenarios/demo_site` connect reached `WATCHING` after `GET /health` returned 200. Bug 1/2/3 HTTP triggers all returned 500; disconnect stopped the app and port 8081 no longer listened. The LLM repair escalated with an explicit provider-DNS error, so no successful FIXED claim is made.
-- No final Bedrock Mantle reliability run, public-repository run, three-viewport visual check, or real GitHub PR has been completed.
+- No final Bedrock Mantle reliability run, public-repository run, Docker-backed kill proof, or real GitHub PR has been completed.
