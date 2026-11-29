@@ -34,14 +34,14 @@ test-local: ## Run demo-service tests locally (no Docker)
 	python -m pytest demo-service/tests/ -v
 
 # ── Demo ────────────────────────────────────────────────────────────
-demo: ## Run the zero-click demo (simulated PR/CI-failed webhook -> autonomous fix)
-	@echo "🚀 AegisOps Demo — Zero-Click CI/PR Failure Trigger (S1)"
+demo: ## Run the experimental simulated-CI S1 demo; requires a matching cassette in REPLAY
+	@echo "AegisOps Demo — Simulated CI event (S1)"
 	@python -c "import json, os, time, urllib.request; \
 	base = 'http://localhost:' + os.getenv('PORT', '8000'); \
 	req = urllib.request.Request(base + '/api/webhooks/ci', data=b'{}', headers={'Content-Type':'application/json'}, method='POST'); \
 	run_id = json.loads(urllib.request.urlopen(req).read())['run_id']; \
 	print(f'Triggered run: {run_id}'); \
-	[print(f'Status: {d[\"status\"]} | Steps: {d[\"steps\"]} | Tokens: {d[\"tokens\"]}') or (exit(0) if d['status'] != 'RUNNING' else time.sleep(2)) for _ in range(60) for d in [json.loads(urllib.request.urlopen(base + '/api/runs/' + run_id).read())]]"
+	[print(f'Status: {d[\"status\"]} | Steps: {d[\"steps\"]} | Tokens: {d[\"tokens\"]}') or (exit(0 if d['status'] == 'FIXED' else 1) if d['status'] != 'RUNNING' else time.sleep(2)) for _ in range(60) for d in [json.loads(urllib.request.urlopen(base + '/api/runs/' + run_id).read())]]"
 
 # ── Trap Pack ───────────────────────────────────────────────────────
 trappack: ## Run the official Trap Pack

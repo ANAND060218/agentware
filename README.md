@@ -19,11 +19,13 @@ docker compose up --build -d
 # 3. Open Mission Control UI
 # http://localhost:8000
 
-# 4. Run the unattended simulated-CI S1 demo
+# 4. Run the experimental simulated-CI S1 demo
 make demo
 ```
 
 The checked-in cassettes are required for REPLAY. Startup fails with a clear error if REPLAY is selected and no cassette files are present. No local `frontend/dist` folder is needed; Docker builds the UI from `frontend/`.
+
+The clean-checkout REPLAY path starts and serves the UI, but the checked-in cassettes currently do not include a matching response for the simulated-CI event. The demo therefore escalates instead of fixing; `make demo` reports this as a failure. Do not present the keyless simulated-CI demo as a successful autonomous fix until a matching live-recorded cassette is available.
 
 ### Run Tests & Official Trap Pack
 

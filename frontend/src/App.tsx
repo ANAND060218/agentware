@@ -884,7 +884,7 @@ export default function App() {
                 className="col-span-2 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 font-mono text-xs flex items-center justify-center gap-2 transition"
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                Simulate PR / CI Webhook
+                Simulated CI event (EXPERIMENTAL)
               </motion.button>
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
