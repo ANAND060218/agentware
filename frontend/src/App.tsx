@@ -100,6 +100,13 @@ interface ModelsResponse {
   error?: string;
 }
 
+interface ProviderOption {
+  id: string;
+  label: string;
+  base_url: string;
+  models: string[];
+}
+
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const STAGES = ["DETECT", "INVESTIGATE", "DIAGNOSE", "REPAIR", "VERIFY", "REPORT"];
@@ -363,6 +370,7 @@ export default function App() {
   const [connectionLost, setConnectionLost] = useState(false);
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [availModels, setAvailModels] = useState<ModelsResponse | null>(null);
+  const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [showConfig, setShowConfig] = useState(false);
   const [cfgProvider, setCfgProvider] = useState("openai");
   const [cfgBaseUrl, setCfgBaseUrl] = useState("");
@@ -410,6 +418,10 @@ export default function App() {
         if (m.models?.length) setCfgFetchedModels(m.models);
       })
       .catch(() => {});
+    fetch("/api/providers")
+      .then((r) => r.json())
+      .then((d) => setProviderCatalog(d.providers || []))
+      .catch(() => {});
     fetch("/api/app/status").then((r) => r.json()).then(setAppStatus).catch(() => {});
     const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
@@ -434,18 +446,20 @@ export default function App() {
     return () => clearInterval(interval);
   }, [appStatus?.stage]);
 
-  const PROVIDER_DEFAULTS: Record<string, string> = {
-    openai: "https://api.openai.com/v1",
-    anthropic: "https://api.anthropic.com",
-    ollama: "http://localhost:11434/v1",
-    gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
-  };
-
   const handleProviderChange = (prov: string) => {
     setCfgProvider(prov);
-    setCfgBaseUrl(PROVIDER_DEFAULTS[prov] ?? "");
+    const selected = providerCatalog.find((item) => item.id === prov);
+    setCfgBaseUrl(selected?.base_url ?? "");
+    setCfgFetchedModels([]);
+    if (selected?.models.length) setCfgModel(selected.models[0]);
     setCfgStatus(null);
   };
+
+  const selectedProvider = providerCatalog.find((item) => item.id === cfgProvider);
+  const modelOptions = Array.from(new Set([
+    ...(selectedProvider?.models ?? []),
+    ...cfgFetchedModels,
+  ]));
 
   const handleAdminTokenChange = (val: string) => {
     setAdminToken(val);
@@ -471,6 +485,32 @@ export default function App() {
       }
     } catch (e: any) {
       setCfgStatus(e?.message || "Fetch failed");
+    }
+  };
+
+  const handleTestProvider = async () => {
+    setCfgStatus("Testing provider...");
+    try {
+      const res = await fetch("/api/models/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+        body: JSON.stringify({
+          provider: cfgProvider,
+          base_url: cfgBaseUrl,
+          api_key: cfgApiKey,
+          model: cfgModel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCfgStatus(data.detail || "Provider test failed");
+      } else if (data.ok) {
+        setCfgStatus(`Connected: ${data.model}`);
+      } else {
+        setCfgStatus(data.error || "Provider test failed");
+      }
+    } catch (error) {
+      setCfgStatus(error instanceof Error ? error.message : "Provider test failed");
     }
   };
 
@@ -1480,10 +1520,9 @@ export default function App() {
                             onChange={(e) => handleProviderChange(e.target.value)}
                             className="bg-black/50 border border-white/10 rounded px-1.5 py-1 text-slate-200"
                           >
-                            <option value="openai">OpenAI / Compat</option>
-                            <option value="anthropic">Anthropic</option>
-                            <option value="gemini">Gemini (OpenAI)</option>
-                            <option value="ollama">Ollama (Local)</option>
+                            {providerCatalog.map((provider) => (
+                              <option key={provider.id} value={provider.id}>{provider.label}</option>
+                            ))}
                           </select>
                           <select
                             value={cfgMode}
@@ -1507,7 +1546,7 @@ export default function App() {
                           type="text"
                           value={cfgBaseUrl}
                           onChange={(e) => setCfgBaseUrl(e.target.value)}
-                          placeholder="Base URL (e.g. https://api.openai.com/v1)"
+                          placeholder="Provider base URL"
                           className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
                         />
 
@@ -1515,39 +1554,42 @@ export default function App() {
                           type="password"
                           value={cfgApiKey}
                           onChange={(e) => setCfgApiKey(e.target.value)}
-                          placeholder={agentConfig.has_api_key ? "API Key (leave blank to keep current)" : "Enter API Key (sk-...)"}
+                          placeholder={agentConfig.has_api_key ? "Secret set (blank keeps current)" : "Enter provider API key"}
                           className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
                         />
+                        <div className="text-[9px] text-slate-500">
+                          Key is sent only to this backend and saved in its ignored .env; it is never returned by config APIs.
+                        </div>
 
                         <div className="flex gap-1.5">
-                          {cfgFetchedModels.length > 0 ? (
-                            <select
-                              value={cfgModel}
-                              onChange={(e) => setCfgModel(e.target.value)}
-                              className="flex-1 bg-black/50 border border-white/10 rounded px-1.5 py-1 text-amber-300 min-w-0"
+                          <input
+                            type="text"
+                            value={cfgModel}
+                            onChange={(e) => setCfgModel(e.target.value)}
+                            list="provider-model-options"
+                            placeholder="Choose a suggested or discovered model ID"
+                            className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-amber-300 min-w-0"
+                          />
+                          <datalist id="provider-model-options">
+                            {modelOptions.map((model) => <option key={model} value={model} />)}
+                          </datalist>
+                          <div className="flex gap-1">
+                            <button
+                              onClick={handleFetchModels}
+                              className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 shrink-0"
                             >
-                              {!cfgFetchedModels.includes(cfgModel) && cfgModel && (
-                                <option value={cfgModel}>{cfgModel}</option>
-                              )}
-                              {cfgFetchedModels.map((m) => (
-                                <option key={m} value={m}>{m}</option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              type="text"
-                              value={cfgModel}
-                              onChange={(e) => setCfgModel(e.target.value)}
-                              placeholder="Model ID"
-                              className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-amber-300 min-w-0"
-                            />
-                          )}
-                          <button
-                            onClick={handleFetchModels}
-                            className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 shrink-0"
-                          >
-                            Fetch
-                          </button>
+                              Fetch
+                            </button>
+                            <button
+                              onClick={handleTestProvider}
+                              className="px-2 py-1 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 shrink-0"
+                            >
+                              Test
+                            </button>
+                          </div>
+                        </div>
+                        <div className="text-[9px] text-slate-500">
+                          Suggestions are not availability guarantees. Fetch checks model IDs on the selected provider endpoint.
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -1635,6 +1677,11 @@ export default function App() {
                             </div>
                           ))}
                         </div>
+                      </div>
+                    )}
+                    {selectedProvider && (
+                      <div className="text-[9px] text-slate-500">
+                        Agentic-oriented suggestions for {selectedProvider.label}: JSON-action planning works through chat completions; actual support, access, and tool features vary by provider/model.
                       </div>
                     )}
                   </div>

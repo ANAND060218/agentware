@@ -472,15 +472,58 @@ async def get_policy():
 PROVIDER_DEFAULT_URLS = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
-    "ollama": "http://localhost:11434/v1",
+    "bedrock-mantle": "https://bedrock-mantle.us-east-1.api.aws/v1",
+    "ollama": "http://host.docker.internal:11434/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
 }
+
+PROVIDER_CATALOG = [
+    {
+        "id": "openai",
+        "label": "OpenAI",
+        "base_url": PROVIDER_DEFAULT_URLS["openai"],
+        "models": ["gpt-4.1", "gpt-4.1-mini", "o4-mini"],
+    },
+    {
+        "id": "bedrock-mantle",
+        "label": "Amazon Bedrock Mantle",
+        "base_url": PROVIDER_DEFAULT_URLS["bedrock-mantle"],
+        "models": ["openai.gpt-oss-20b-1:0", "openai.gpt-oss-120b-1:0"],
+    },
+    {
+        "id": "anthropic",
+        "label": "Anthropic",
+        "base_url": PROVIDER_DEFAULT_URLS["anthropic"],
+        "models": ["claude-sonnet-4-5", "claude-haiku-4-5"],
+    },
+    {
+        "id": "gemini",
+        "label": "Google Gemini",
+        "base_url": PROVIDER_DEFAULT_URLS["gemini"],
+        "models": ["gemini-2.5-pro", "gemini-2.5-flash"],
+    },
+    {
+        "id": "ollama",
+        "label": "Ollama (local)",
+        "base_url": PROVIDER_DEFAULT_URLS["ollama"],
+        "models": ["qwen3-coder", "gpt-oss:20b", "mistral-small"],
+    },
+    {
+        "id": "openai-compatible",
+        "label": "OpenAI-compatible endpoint",
+        "base_url": "",
+        "models": ["glm-4.7", "kimi-k2.5", "qwen3-coder-plus", "mistral-large-latest"],
+    },
+]
 
 
 class FetchModelsRequest(BaseModel):
     provider: str = "openai"
     base_url: str = ""
     api_key: str = ""
+
+class TestProviderRequest(FetchModelsRequest):
+    model: str
 
 
 class UpdateConfigRequest(BaseModel):
@@ -491,15 +534,37 @@ class UpdateConfigRequest(BaseModel):
     model: str | None = None
 
 
+def _validate_provider_url(provider: str, base_url: str) -> str | None:
+    """Reject malformed or credential-bearing provider URLs before sending API keys."""
+    from urllib.parse import urlparse
+
+    if not base_url:
+        return "Provider base URL is required."
+    parsed = urlparse(base_url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return "Base URL must not contain credentials, query parameters, or a fragment."
+    if provider == "ollama":
+        if parsed.scheme != "http" or parsed.hostname not in {
+            "localhost", "127.0.0.1", "host.docker.internal"
+        }:
+            return "Ollama must use a local HTTP endpoint (localhost or host.docker.internal)."
+    elif parsed.scheme != "https":
+        return "Provider base URL must use HTTPS."
+    return None
+
+
 async def _fetch_provider_models(provider: str, base_url: str, api_key: str) -> tuple[list[str], str | None]:
     """Fetch available models from OpenAI-compatible, Ollama, Gemini, or Anthropic."""
     prov = provider.lower()
     url = (base_url or PROVIDER_DEFAULT_URLS.get(prov, "")).rstrip("/")
 
-    if prov == "anthropic":
-        if not api_key or api_key.startswith("sk-your-"):
-            return ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"], "Enter Anthropic API key to verify"
-        return ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"], None
+    if prov not in PROVIDER_DEFAULT_URLS and prov != "openai-compatible":
+        return [], f"Unsupported provider: {prov}"
+    if prov == "openai-compatible" and not base_url:
+        return [], "Enter an OpenAI-compatible HTTPS base URL"
+    invalid_url = _validate_provider_url(prov, url)
+    if invalid_url:
+        return [], invalid_url
 
     if prov != "ollama" and (not api_key or api_key.startswith("sk-your-")):
         return [], "No API key configured"
@@ -507,18 +572,32 @@ async def _fetch_provider_models(provider: str, base_url: str, api_key: str) -> 
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = f"{url}/models"
+    if prov == "anthropic":
+        headers.pop("Authorization", None)
+        headers["x-api-key"] = api_key
+        headers["anthropic-version"] = "2023-06-01"
+        endpoint = f"{url}/v1/models?limit=1000"
 
     try:
         async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(10.0)) as client:
-            resp = await client.get(f"{url}/models")
+            resp = await client.get(endpoint)
             resp.raise_for_status()
             data = resp.json()
             models = [m.get("id", "unknown") for m in data.get("data", [])]
             if not models and "models" in data:
                 models = [m.get("name", "unknown") for m in data.get("models", [])]
             return models, None
+    except httpx.HTTPStatusError as exc:
+        return [], f"Provider returned HTTP {exc.response.status_code}"
     except Exception as exc:
-        return [], str(exc)
+        return [], f"Could not connect to provider ({type(exc).__name__})"
+
+
+@router.get("/providers")
+async def list_provider_catalog():
+    """Return provider choices and model suggestions; availability is checked separately."""
+    return {"providers": PROVIDER_CATALOG}
 
 
 @router.get("/models")
@@ -544,8 +623,43 @@ async def list_models():
 async def fetch_models(req: FetchModelsRequest):
     """Fetch available models for arbitrary provider/base_url/api_key before saving."""
     key = req.api_key if req.api_key and not req.api_key.startswith("••") else _settings.planner_llm.api_key
-    models, err = await _fetch_provider_models(req.provider, req.base_url, key)
+    base_url = req.base_url or PROVIDER_DEFAULT_URLS.get(req.provider.lower(), "")
+    models, err = await _fetch_provider_models(req.provider, base_url, key)
     return {"models": models, "error": err}
+
+
+@router.post("/models/test", dependencies=[Depends(require_admin_token)])
+async def test_provider_connection(req: TestProviderRequest):
+    """Make one small chat-completions request; never return credentials or raw provider errors."""
+    provider = req.provider.lower()
+    if provider not in PROVIDER_DEFAULT_URLS and provider != "openai-compatible":
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    base_url = req.base_url or PROVIDER_DEFAULT_URLS.get(provider, "")
+    invalid_url = _validate_provider_url(provider, base_url)
+    if invalid_url:
+        raise HTTPException(status_code=400, detail=invalid_url)
+    key = req.api_key if req.api_key and not req.api_key.startswith("••") else _settings.planner_llm.api_key
+    if provider != "ollama" and (not key or key.startswith("sk-your-")):
+        return {"ok": False, "error": "No API key configured"}
+
+    from backend.llm.client import Message, create_client
+
+    client = create_client(provider, base_url, key, req.model)
+    try:
+        response = await client.chat(
+            [
+                Message(role="system", content="Return exactly the text OK."),
+                Message(role="user", content="Reply OK."),
+            ],
+            temperature=0.0,
+        )
+        return {"ok": bool(response.content.strip()), "model": req.model}
+    except httpx.HTTPStatusError as exc:
+        return {"ok": False, "error": f"Provider returned HTTP {exc.response.status_code}"}
+    except httpx.RequestError as exc:
+        return {"ok": False, "error": f"Provider request failed ({type(exc).__name__})"}
+    finally:
+        await client.close()
 
 
 @router.post("/config", dependencies=[Depends(require_admin_token)])
@@ -556,7 +670,21 @@ async def update_config(req: UpdateConfigRequest):
 
     cur = _settings.planner_llm
     new_provider = req.provider or cur.provider
-    new_url = req.base_url if req.base_url is not None else cur.base_url
+    if new_provider not in PROVIDER_DEFAULT_URLS and new_provider != "openai-compatible":
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    if req.base_url is not None:
+        new_url = req.base_url or PROVIDER_DEFAULT_URLS.get(new_provider, "")
+    elif req.provider is not None:
+        new_url = PROVIDER_DEFAULT_URLS.get(new_provider, cur.base_url)
+    else:
+        new_url = cur.base_url
+    if req.base_url is not None and any(char in req.base_url for char in "\r\n"):
+        raise HTTPException(status_code=400, detail="Base URL must be a single line.")
+    if req.api_key is not None and any(char in req.api_key for char in "\r\n"):
+        raise HTTPException(status_code=400, detail="API key must be a single line.")
+    invalid_url = _validate_provider_url(new_provider, new_url)
+    if invalid_url:
+        raise HTTPException(status_code=400, detail=invalid_url)
     new_key = req.api_key if (req.api_key is not None and not req.api_key.startswith("••") and req.api_key != "") else cur.api_key
     new_model = req.model or cur.model
     new_mode = req.mode.upper() if req.mode and req.mode.upper() in {"LIVE", "REPLAY"} else _settings.mode
@@ -594,13 +722,13 @@ async def update_config(req: UpdateConfigRequest):
             if stripped and not stripped.startswith("#") and "=" in stripped:
                 k = stripped.split("=", 1)[0].strip()
                 if k in updates:
-                    new_lines.append(f"{k}={updates[k]}")
+                    new_lines.append(f"{k}={json.dumps(updates[k])}")
                     seen.add(k)
                     continue
             new_lines.append(line)
         for k, v in updates.items():
             if k not in seen:
-                new_lines.append(f"{k}={v}")
+                new_lines.append(f"{k}={json.dumps(v)}")
         env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 
     return await get_config()

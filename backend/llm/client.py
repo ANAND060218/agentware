@@ -130,7 +130,7 @@ class OpenAICompatibleClient(BaseLLMClient):
             resp.raise_for_status()
             data = resp.json()
         except httpx.HTTPStatusError as exc:
-            logger.error("LLM HTTP error %s: %s", exc.response.status_code, exc.response.text[:500])
+            logger.error("LLM HTTP error %s", exc.response.status_code)
             raise
         except httpx.RequestError as exc:
             logger.error("LLM request error: %s", exc)
@@ -160,11 +160,16 @@ class OpenAICompatibleClient(BaseLLMClient):
 class AnthropicClient(BaseLLMClient):
     """Thin adapter for Anthropic's Messages API."""
 
-    def __init__(self, api_key: str, model: str = "claude-sonnet-4-20250514"):
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "claude-sonnet-4-20250514",
+        base_url: str = "https://api.anthropic.com",
+    ):
         self.api_key = api_key
         self.model = model
         self._client = httpx.AsyncClient(
-            base_url="https://api.anthropic.com",
+            base_url=base_url.rstrip("/"),
             headers={
                 "x-api-key": self.api_key,
                 "anthropic-version": "2023-06-01",
@@ -201,7 +206,7 @@ class AnthropicClient(BaseLLMClient):
             resp.raise_for_status()
             data = resp.json()
         except httpx.HTTPStatusError as exc:
-            logger.error("Anthropic HTTP error %s: %s", exc.response.status_code, exc.response.text[:500])
+            logger.error("Anthropic HTTP error %s", exc.response.status_code)
             raise
         except httpx.RequestError as exc:
             logger.error("Anthropic request error: %s", exc)
@@ -230,7 +235,7 @@ class AnthropicClient(BaseLLMClient):
 def create_client(provider: str, base_url: str, api_key: str, model: str) -> BaseLLMClient:
     """Create the appropriate LLM client based on provider name."""
     if provider.lower() == "anthropic":
-        return AnthropicClient(api_key=api_key, model=model)
+        return AnthropicClient(api_key=api_key, model=model, base_url=base_url)
     else:
         # OpenAI-compatible covers: openai, ollama, bedrock-mantle, gemini, etc.
         return OpenAICompatibleClient(base_url=base_url, api_key=api_key, model=model)

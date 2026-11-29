@@ -48,6 +48,14 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 - **`AEGIS_MODE=REPLAY`:** Uses only checked-in recorded responses; it makes no provider calls and has no LLM usage cost. Local compute and hosting costs are not included. A missing cassette set fails at startup; a missing matching response fails the run rather than fabricating one.
 - **`AEGIS_MODE=LIVE`:** Requires a valid `LLM_API_KEY`; uses the configured provider and `models.yaml` for cost accounting. Default hard limits are 50 steps, 200,000 tokens, and USD $5.00 per run. Provider charges vary by model and usage; no live cost is guaranteed.
 
+## Provider and Model Setup
+
+Open **System → LLM & Provider Settings** to choose OpenAI, Bedrock Mantle, Anthropic, Gemini, Ollama, or a custom OpenAI-compatible endpoint. The catalog offers starting model IDs (including GPT-OSS, Qwen, GLM, Kimi, and Mistral examples); these are suggestions, not a claim that the provider account has access. **Fetch** queries the selected provider for model IDs and **Test** makes one small chat-completions request before Apply.
+
+For Bedrock Mantle in `us-east-1`, the base URL is `https://bedrock-mantle.us-east-1.api.aws/v1`. Other regions require their matching endpoint. Anthropic uses its native Messages API and native model-list endpoint; other listed providers use OpenAI-compatible chat completions/model-list endpoints. Ollama defaults to `host.docker.internal:11434` for the Docker-hosted backend.
+
+API keys are submitted only to this backend, saved to the local ignored `.env` when Apply is used, and never returned from `/api/config`. **Never commit `.env` or distribute a personal key.** Judges running their own checkout should enter their own provider key. If you host a shared backend and let judges use your key, their requests incur your provider charges even though they cannot read the key; keep access restricted and budget limits enabled.
+
 ## Mission Control Layout
 
 The desktop layout uses three columns at widths of 1100 CSS pixels and above; below that breakpoint, the panels stack and the page scrolls. The minimum target viewport for the judging presentation is 1366 x 768. Responsive viewport QA is **EXPERIMENTAL / UNVERIFIED**: visual no-clipping checks at 1366 x 768, 1440 x 900, and 1920 x 1080 have not yet been completed, so those sizes are targets, not verified guarantees.
