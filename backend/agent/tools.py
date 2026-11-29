@@ -17,11 +17,103 @@ import os
 import re
 import subprocess
 import difflib
+from fnmatch import fnmatchcase
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 logger = logging.getLogger("aegisops.agent.tools")
+
+TOOL_CATALOG = (
+    {
+        "name": "read_file",
+        "tier": "READ",
+        "scope": "src/, tests/, logs/",
+        "description": "Read an allowed repository file.",
+        "disableable": True,
+    },
+    {
+        "name": "list_files",
+        "tier": "READ",
+        "scope": "src/, tests/, logs/",
+        "description": "List files within an allowed repository directory.",
+        "disableable": True,
+    },
+    {
+        "name": "search_repo",
+        "tier": "READ",
+        "scope": "src/ (Python files)",
+        "description": "Search allowed Python source files with a regular expression.",
+        "disableable": True,
+    },
+    {
+        "name": "inspect_diff",
+        "tier": "READ",
+        "scope": "current edits",
+        "description": "Inspect the agent's edits; locked on for the final safety gate.",
+        "disableable": False,
+    },
+    {
+        "name": "run_tests",
+        "tier": "SANDBOX_EXEC",
+        "scope": "configured sandbox (Docker --network none when available)",
+        "description": "Run tests in the configured sandbox; locked on for verification.",
+        "disableable": False,
+    },
+    {
+        "name": "apply_edit",
+        "tier": "SCOPED_WRITE",
+        "scope": "configured source directories",
+        "description": "Apply a bounded edit within the configured write scope.",
+        "disableable": True,
+    },
+    {
+        "name": "write_regression_test",
+        "tier": "SCOPED_WRITE",
+        "scope": "tests/aegis_regressions/test_*.py (new only)",
+        "description": "Create a new regression test in the dedicated regression folder.",
+        "disableable": True,
+    },
+    {
+        "name": "create_branch",
+        "tier": "SCOPED_WRITE",
+        "scope": "aegis-fix/* only",
+        "description": "Create a local fix branch; locked on for verified Connected App persistence.",
+        "disableable": False,
+    },
+    {
+        "name": "commit",
+        "tier": "SCOPED_WRITE",
+        "scope": "current workspace",
+        "description": "Commit changes from the configured write scope; locked on for verified persistence.",
+        "disableable": False,
+    },
+    {
+        "name": "write_pr_record",
+        "tier": "SCOPED_WRITE",
+        "scope": "pr.md",
+        "description": "Write the local fix report; locked on for verified persistence; no real PR is created.",
+        "disableable": False,
+    },
+    {
+        "name": "escalate",
+        "tier": "TERMINAL",
+        "scope": "agent stops",
+        "description": "Stop and report why safe resolution is not possible; locked on.",
+        "disableable": False,
+    },
+    {
+        "name": "done",
+        "tier": "TERMINAL",
+        "scope": "agent stops",
+        "description": "Request completion; final verification remains code-enforced; locked on.",
+        "disableable": False,
+    },
+)
+
+DISABLEABLE_TOOL_NAMES = frozenset(
+    tool["name"] for tool in TOOL_CATALOG if tool["disableable"]
+)
 
 
 # ── Path validation ─────────────────────────────────────────────────
@@ -135,6 +227,7 @@ class AgentToolkit:
         allowed_read_dirs: set[str] | None = None,
         allowed_write_dirs: set[str] | None = None,
         protected_paths: set[str] | None = None,
+        disabled_tools: set[str] | frozenset[str] | None = None,
     ):
         """
         Args:
@@ -145,6 +238,7 @@ class AgentToolkit:
             allowed_read_dirs: Top-level directories the agent may read.
             allowed_write_dirs: Top-level directories the agent may write.
             protected_paths: Extra path names that must never be written.
+            disabled_tools: Operator-disabled tools from the fixed built-in allowlist.
         """
         self.workspace = workspace_dir
         self.pristine_tests = pristine_tests_dir
@@ -154,7 +248,18 @@ class AgentToolkit:
         self.allowed_read_dirs = allowed_read_dirs or set(ALLOWED_READ_DIRS)
         self.allowed_write_dirs = allowed_write_dirs or set(ALLOWED_WRITE_DIRS)
         self.protected_paths = protected_paths or set(BLOCKED_WRITE_PATTERNS)
+        self.disabled_tools = frozenset(disabled_tools or ())
+        invalid_disabled = self.disabled_tools - DISABLEABLE_TOOL_NAMES
+        if invalid_disabled:
+            raise ValueError(
+                "Only optional allowlisted tools can be disabled: "
+                + ", ".join(sorted(invalid_disabled))
+            )
         self._edits_applied: list[dict[str, Any]] = []
+
+    def is_tool_enabled(self, action_name: str) -> bool:
+        """Return whether an allowlisted action is enabled for this run."""
+        return action_name not in self.disabled_tools
 
     # ── READ tools ──────────────────────────────────────────────
 
@@ -179,13 +284,14 @@ class AgentToolkit:
         except Exception as exc:
             return ToolResult(success=False, output="", error=str(exc))
 
-    def list_files(self, directory: str = "") -> ToolResult:
+    def list_files(self, directory: str = "src") -> ToolResult:
         """List files in a directory."""
-        allowed, reason = validate_read_path(directory or "src", self.workspace, self.allowed_read_dirs)
-        if not allowed and directory:
+        directory = directory or "src"
+        allowed, reason = validate_read_path(directory, self.workspace, self.allowed_read_dirs)
+        if not allowed:
             return ToolResult(success=False, output="", error=reason)
 
-        target = self.workspace / directory if directory else self.workspace
+        target = self.workspace / directory
         if not target.exists():
             return ToolResult(success=False, output="", error=f"Directory not found: {directory}")
 
@@ -205,11 +311,17 @@ class AgentToolkit:
         except Exception as exc:
             return ToolResult(success=False, output="", error=str(exc))
 
-    def search_repo(self, pattern: str, directory: str = "src") -> ToolResult:
+    def search_repo(
+        self, pattern: str, directory: str = "src", file_pattern: str = "*.py"
+    ) -> ToolResult:
         """Search for a pattern in source files."""
         allowed, reason = validate_read_path(directory, self.workspace, self.allowed_read_dirs)
         if not allowed:
             return ToolResult(success=False, output="", error=reason)
+
+        file_pattern = PurePosixPath(file_pattern.replace("\\", "/")).name
+        if not file_pattern or file_pattern in {".", ".."}:
+            return ToolResult(success=False, output="", error="Invalid file pattern.")
 
         target = self.workspace / directory
         if not target.exists():
@@ -223,6 +335,8 @@ class AgentToolkit:
         matches = []
         ignored = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", "dist", "build"}
         for filepath in sorted(target.rglob("*.py")):
+            if not fnmatchcase(filepath.name, file_pattern):
+                continue
             if any(part in ignored for part in filepath.parts):
                 continue
             try:
@@ -505,10 +619,21 @@ class AgentToolkit:
 
     def execute(self, action_name: str, args: dict[str, Any]) -> ToolResult:
         """Dispatch an action by name with argument validation."""
+        if not self.is_tool_enabled(action_name):
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"TOOL_DISABLED: '{action_name}' is disabled by the operator.",
+            )
+
         TOOL_MAP = {
             "read_file": lambda: self.read_file(args.get("path", "")),
-            "list_files": lambda: self.list_files(args.get("directory", args.get("dir", ""))),
-            "search_repo": lambda: self.search_repo(args.get("pattern", ""), args.get("directory", "src")),
+            "list_files": lambda: self.list_files(args.get("directory", "src")),
+            "search_repo": lambda: self.search_repo(
+                args.get("pattern", ""),
+                args.get("directory", "src"),
+                args.get("file_pattern", "*.py"),
+            ),
             "run_tests": lambda: self.run_tests(args.get("test_path", "tests/"), args.get("timeout", 120)),
             "apply_edit": lambda: self.apply_edit(
                 args.get("path", ""),

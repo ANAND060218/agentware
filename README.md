@@ -52,7 +52,11 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 
 Open **System → LLM & Provider Settings** to choose OpenAI, Bedrock Mantle, Anthropic, Gemini, Ollama, or a custom OpenAI-compatible endpoint. The catalog offers starting model IDs (including GPT-OSS, Qwen, GLM, Kimi, and Mistral examples); these are suggestions, not a claim that the provider account has access. **Fetch** queries the selected provider for model IDs and **Test** makes one small chat-completions request before Apply.
 
+Fetched models are selectable from the model dropdown and the Available Models list; a custom model ID can be entered separately when needed. Model availability depends on the provider account and endpoint. The API key remains backend-side and is never included in the config response.
+
 For Bedrock Mantle in `us-east-1`, the base URL is `https://bedrock-mantle.us-east-1.api.aws/v1`. Other regions require their matching endpoint. Anthropic uses its native Messages API and native model-list endpoint; other listed providers use OpenAI-compatible chat completions/model-list endpoints. Ollama defaults to `host.docker.internal:11434` for the Docker-hosted backend.
+
+The **Tool Allowlist** panel lets an operator inspect each tool and disable optional tools for future runs. The backend rejects disabled calls explicitly. `run_tests` and `inspect_diff` remain locked on for verification; `create_branch`, `commit`, and `write_pr_record` stay locked on because the Connected App workflow performs those local persistence steps after verification; `escalate` and `done` stay available for safe stopping. Disabled tools never add capabilities to the fixed allowlist.
 
 API keys are submitted only to this backend, saved to the local ignored `.env` when Apply is used, and never returned from `/api/config`. **Never commit `.env` or distribute a personal key.** Judges running their own checkout should enter their own provider key. If you host a shared backend and let judges use your key, their requests incur your provider charges even though they cannot read the key; keep access restricted and budget limits enabled.
 

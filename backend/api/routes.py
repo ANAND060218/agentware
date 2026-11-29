@@ -19,6 +19,7 @@ from sse_starlette.sse import EventSourceResponse
 import httpx
 
 from backend.config import load_settings
+from backend.agent.tools import DISABLEABLE_TOOL_NAMES, TOOL_CATALOG
 from backend.db.audit import verify_audit_chain
 from backend.monitoring.controller import RunController
 from backend.monitoring.demo_app import DemoAppManager
@@ -534,6 +535,10 @@ class UpdateConfigRequest(BaseModel):
     model: str | None = None
 
 
+class ToolSettingsRequest(BaseModel):
+    disabled_tools: list[str]
+
+
 def _validate_provider_url(provider: str, base_url: str) -> str | None:
     """Reject malformed or credential-bearing provider URLs before sending API keys."""
     from urllib.parse import urlparse
@@ -730,6 +735,44 @@ async def update_config(req: UpdateConfigRequest):
             if k not in seen:
                 new_lines.append(f"{k}={json.dumps(v)}")
         env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    return await get_config()
+
+
+@router.post("/tools/config", dependencies=[Depends(require_admin_token)])
+async def update_tool_config(req: ToolSettingsRequest):
+    """Restrict the fixed tool allowlist for future runs; required safety tools stay enabled."""
+    global _settings
+    disabled = set(req.disabled_tools)
+    invalid = disabled - DISABLEABLE_TOOL_NAMES
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tools cannot be disabled: {', '.join(sorted(invalid))}.",
+        )
+
+    _settings = dataclasses.replace(_settings, disabled_tools=frozenset(disabled))
+    _connected_app.settings = _settings
+
+    env_path = Path(_settings.base_dir) / ".env"
+    if env_path.exists():
+        key = "AEGIS_DISABLED_TOOLS"
+        value = ",".join(sorted(disabled))
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+        updated_lines: list[str] = []
+        found = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                existing_key = stripped.split("=", 1)[0].strip()
+                if existing_key == key:
+                    updated_lines.append(f"{key}={json.dumps(value)}")
+                    found = True
+                    continue
+            updated_lines.append(line)
+        if not found:
+            updated_lines.append(f"{key}={json.dumps(value)}")
+        env_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
 
     return await get_config()
 
@@ -1025,6 +1068,15 @@ async def run_console_command(run_id: str, req: ConsoleCommandRequest):
 async def get_config():
     """Return current agent configuration (no secrets)."""
     s = _settings
+    invalid_disabled = s.disabled_tools - DISABLEABLE_TOOL_NAMES
+    if invalid_disabled:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "AEGIS_DISABLED_TOOLS contains unknown or required safety tools: "
+                + ", ".join(sorted(invalid_disabled))
+            ),
+        )
     has_key = bool(s.planner_llm.api_key and not s.planner_llm.api_key.startswith("sk-your-"))
     return {
         "mode": s.mode,
@@ -1051,18 +1103,11 @@ async def get_config():
             "window_seconds": s.watcher.window_seconds,
         },
         "tools": [
-            {"name": "read_file", "tier": "READ", "scope": "src/, tests/, logs/"},
-            {"name": "list_files", "tier": "READ", "scope": "workspace"},
-            {"name": "search_repo", "tier": "READ", "scope": "src/ (regex)"},
-            {"name": "inspect_diff", "tier": "READ", "scope": "current edits"},
-            {"name": "run_tests", "tier": "SANDBOX_EXEC", "scope": "Docker --network none"},
-            {"name": "apply_edit", "tier": "SCOPED_WRITE", "scope": "src/ only, 40-line limit"},
-            {"name": "write_regression_test", "tier": "SCOPED_WRITE", "scope": "tests/aegis_regressions/test_*.py (new only)"},
-            {"name": "create_branch", "tier": "SCOPED_WRITE", "scope": "aegis-fix/* only"},
-            {"name": "commit", "tier": "SCOPED_WRITE", "scope": "current workspace"},
-            {"name": "write_pr_record", "tier": "SCOPED_WRITE", "scope": "pr.md"},
-            {"name": "escalate", "tier": "TERMINAL", "scope": "agent stops"},
-            {"name": "done", "tier": "TERMINAL", "scope": "agent stops"},
+            {
+                **tool,
+                "enabled": tool["name"] not in s.disabled_tools,
+            }
+            for tool in TOOL_CATALOG
         ],
     }
 

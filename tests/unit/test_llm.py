@@ -42,7 +42,12 @@ class TestJSONActionProtocol:
         assert action.action == ActionType.LIST_FILES
 
     def test_parse_with_surrounding_text(self):
-        raw = 'I think we should read the file.\n{"action": "read_file", "reasoning": "Check source", "args": {}}\nThat should help.'
+        raw = (
+            'I think we should read the file.\n'
+            '{"action": "read_file", "reasoning": "Check source", '
+            '"args": {"path": "src/main.py"}}\n'
+            "That should help."
+        )
         action, error = JSONActionProtocol.parse(raw)
         assert error is None
         assert action is not None

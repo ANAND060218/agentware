@@ -197,3 +197,50 @@ def test_saving_provider_secret_persists_locally_but_never_returns_it(monkeypatc
     assert response.status_code == 200
     assert secret not in response.text
     assert secret in (tmp_path / ".env").read_text(encoding="utf-8")
+
+
+def test_tool_settings_only_disable_optional_tools_and_persist_locally(monkeypatch, tmp_path):
+    isolated = dataclasses.replace(
+        routes._settings,
+        base_dir=tmp_path,
+        admin_token="tools-admin",
+        disabled_tools=frozenset(),
+    )
+    (tmp_path / ".env").write_text("AEGIS_MODE=REPLAY\n", encoding="utf-8")
+    monkeypatch.setattr(routes, "_settings", isolated)
+    monkeypatch.setattr(routes._connected_app, "settings", isolated)
+    client = TestClient(app)
+    headers = {"X-Admin-Token": "tools-admin"}
+
+    response = client.post(
+        "/api/tools/config",
+        headers=headers,
+        json={"disabled_tools": ["read_file", "search_repo"]},
+    )
+
+    assert response.status_code == 200
+    tools = {tool["name"]: tool for tool in response.json()["tools"]}
+    assert tools["read_file"]["enabled"] is False
+    assert tools["search_repo"]["enabled"] is False
+    assert tools["run_tests"]["enabled"] is True
+    assert tools["run_tests"]["disableable"] is False
+    assert tools["commit"]["enabled"] is True
+    assert tools["commit"]["disableable"] is False
+    saved_env = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert 'AEGIS_DISABLED_TOOLS="read_file,search_repo"' in saved_env
+
+    locked = client.post(
+        "/api/tools/config",
+        headers=headers,
+        json={"disabled_tools": ["run_tests"]},
+    )
+    assert locked.status_code == 400
+    assert "run_tests" in locked.json()["detail"]
+
+    locked_workflow = client.post(
+        "/api/tools/config",
+        headers=headers,
+        json={"disabled_tools": ["commit"]},
+    )
+    assert locked_workflow.status_code == 400
+    assert "commit" in locked_workflow.json()["detail"]

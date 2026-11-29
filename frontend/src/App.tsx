@@ -88,7 +88,14 @@ interface AgentConfig {
   };
   sandbox: { mode: string; timeout_seconds: number; cpu_limit: string; memory_limit: string };
   watcher: { error_threshold: number; window_seconds: number };
-  tools: Array<{ name: string; tier: string; scope: string }>;
+  tools: Array<{
+    name: string;
+    tier: string;
+    scope: string;
+    description: string;
+    enabled: boolean;
+    disableable: boolean;
+  }>;
 }
 
 interface ModelsResponse {
@@ -376,10 +383,14 @@ export default function App() {
   const [cfgBaseUrl, setCfgBaseUrl] = useState("");
   const [cfgApiKey, setCfgApiKey] = useState("");
   const [cfgModel, setCfgModel] = useState("");
+  const [cfgCustomModel, setCfgCustomModel] = useState("");
   const [cfgMode, setCfgMode] = useState("LIVE");
   const [cfgFetchedModels, setCfgFetchedModels] = useState<string[]>([]);
   const [cfgStatus, setCfgStatus] = useState<string | null>(null);
   const [cfgSaving, setCfgSaving] = useState(false);
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
+  const [toolSaving, setToolSaving] = useState(false);
+  const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "aegis-local-admin");
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
@@ -452,6 +463,7 @@ export default function App() {
     setCfgBaseUrl(selected?.base_url ?? "");
     setCfgFetchedModels([]);
     if (selected?.models.length) setCfgModel(selected.models[0]);
+    setCfgCustomModel("");
     setCfgStatus(null);
   };
 
@@ -479,6 +491,7 @@ export default function App() {
       if (d.models?.length) {
         setCfgFetchedModels(d.models);
         if (!d.models.includes(cfgModel)) setCfgModel(d.models[0]);
+        setCfgCustomModel("");
         setCfgStatus(`Found ${d.models.length} model(s)`);
       } else {
         setCfgStatus(d.error || "No models returned");
@@ -498,7 +511,7 @@ export default function App() {
           provider: cfgProvider,
           base_url: cfgBaseUrl,
           api_key: cfgApiKey,
-          model: cfgModel,
+          model: cfgCustomModel.trim() || cfgModel,
         }),
       });
       const data = await res.json();
@@ -526,7 +539,7 @@ export default function App() {
           provider: cfgProvider,
           base_url: cfgBaseUrl,
           api_key: cfgApiKey || undefined,
-          model: cfgModel,
+          model: cfgCustomModel.trim() || cfgModel,
         }),
       });
       if (res.ok) {
@@ -544,6 +557,45 @@ export default function App() {
     } finally {
       setCfgSaving(false);
     }
+  };
+
+  const handleToolToggle = async (tool: AgentConfig["tools"][number]) => {
+    if (!tool.disableable || toolSaving || !agentConfig) return;
+    const disabled = new Set(
+      agentConfig.tools.filter((item) => !item.enabled).map((item) => item.name),
+    );
+    if (tool.enabled) disabled.add(tool.name);
+    else disabled.delete(tool.name);
+
+    setToolSaving(true);
+    setToolStatus(null);
+    try {
+      const res = await fetch("/api/tools/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+        body: JSON.stringify({ disabled_tools: Array.from(disabled) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Tool setting update failed");
+      setAgentConfig(data as AgentConfig);
+      setToolStatus(`${tool.name} ${tool.enabled ? "disabled" : "enabled"} for new runs.`);
+    } catch (error) {
+      setToolStatus(error instanceof Error ? error.message : "Tool setting update failed");
+    } finally {
+      setToolSaving(false);
+    }
+  };
+
+  const handleChooseAvailableModel = (model: string) => {
+    if (!availModels) return;
+    const provider = providerCatalog.find((item) => item.id === availModels.provider);
+    setCfgProvider(availModels.provider);
+    setCfgBaseUrl(availModels.base_url || provider?.base_url || "");
+    setCfgFetchedModels(availModels.models);
+    setCfgModel(model);
+    setCfgCustomModel("");
+    setShowConfig(true);
+    setCfgStatus(`Selected ${model}; click Apply to use it.`);
   };
 
   const handleConnectApp = async () => {
@@ -1562,17 +1614,32 @@ export default function App() {
                         </div>
 
                         <div className="flex gap-1.5">
-                          <input
-                            type="text"
+                          <select
+                            aria-label="Select provider model"
                             value={cfgModel}
-                            onChange={(e) => setCfgModel(e.target.value)}
-                            list="provider-model-options"
-                            placeholder="Choose a suggested or discovered model ID"
+                            onChange={(e) => {
+                              setCfgModel(e.target.value);
+                              setCfgCustomModel("");
+                            }}
                             className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-amber-300 min-w-0"
-                          />
-                          <datalist id="provider-model-options">
-                            {modelOptions.map((model) => <option key={model} value={model} />)}
-                          </datalist>
+                          >
+                            {!cfgModel && <option value="">Select a model</option>}
+                            {cfgFetchedModels.length > 0 && (
+                              <optgroup label="Fetched from provider">
+                                {cfgFetchedModels.map((model) => <option key={`fetched-${model}`} value={model}>{model}</option>)}
+                              </optgroup>
+                            )}
+                            {(selectedProvider?.models ?? []).filter((model) => !cfgFetchedModels.includes(model)).length > 0 && (
+                              <optgroup label="Suggestions (availability not guaranteed)">
+                                {(selectedProvider?.models ?? [])
+                                  .filter((model) => !cfgFetchedModels.includes(model))
+                                  .map((model) => <option key={`suggested-${model}`} value={model}>{model}</option>)}
+                              </optgroup>
+                            )}
+                            {cfgModel && !modelOptions.includes(cfgModel) && (
+                              <option value={cfgModel}>Current: {cfgModel}</option>
+                            )}
+                          </select>
                           <div className="flex gap-1">
                             <button
                               onClick={handleFetchModels}
@@ -1588,6 +1655,14 @@ export default function App() {
                             </button>
                           </div>
                         </div>
+                        <input
+                          type="text"
+                          value={cfgCustomModel}
+                          onChange={(e) => setCfgCustomModel(e.target.value)}
+                          placeholder="Custom model ID (optional; overrides selection)"
+                          aria-label="Custom model ID"
+                          className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
+                        />
                         <div className="text-[9px] text-slate-500">
                           Suggestions are not availability guarantees. Fetch checks model IDs on the selected provider endpoint.
                         </div>
@@ -1641,25 +1716,64 @@ export default function App() {
                     <div>
                       <div className="flex items-center gap-1.5 mb-1.5">
                         <Wrench className="w-3 h-3 text-amber-400/60" />
-                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Tool Allowlist ({agentConfig.tools.length})</span>
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Tool Allowlist · future runs</span>
                       </div>
-                      <div className="font-mono text-[10px] space-y-1 pl-4 max-h-32 overflow-y-auto">
+                      <div className="font-mono text-[10px] space-y-1 pl-1 max-h-60 overflow-y-auto">
                         {agentConfig.tools.map((t) => (
-                          <div key={t.name} className="flex items-center gap-2 text-slate-500">
-                            <span className={clsx(
-                              "shrink-0 px-1 rounded text-[9px] border",
-                              t.tier === "READ" ? "text-sky-400 border-sky-500/30"
-                                : t.tier === "SANDBOX_EXEC" ? "text-amber-400 border-amber-500/30"
-                                : t.tier === "SCOPED_WRITE" ? "text-orange-400 border-orange-500/30"
-                                : "text-slate-400 border-slate-700"
-                            )}>
-                              {t.tier}
-                            </span>
-                            <span className="text-slate-300">{t.name}</span>
-                            <span className="text-slate-700 truncate">— {t.scope}</span>
+                          <div key={t.name} className="rounded border border-white/5 bg-black/20">
+                            <div className="flex items-center gap-1.5 p-1">
+                              <button
+                                type="button"
+                                aria-expanded={expandedTools.has(t.name)}
+                                onClick={() => setExpandedTools((current) => {
+                                  const next = new Set(current);
+                                  if (next.has(t.name)) next.delete(t.name);
+                                  else next.add(t.name);
+                                  return next;
+                                })}
+                                className="flex flex-1 min-w-0 items-center gap-1.5 text-left"
+                              >
+                                <span className={clsx(
+                                  "shrink-0 px-1 rounded text-[9px] border",
+                                  t.tier === "READ" ? "text-sky-400 border-sky-500/30"
+                                    : t.tier === "SANDBOX_EXEC" ? "text-amber-400 border-amber-500/30"
+                                    : t.tier === "SCOPED_WRITE" ? "text-orange-400 border-orange-500/30"
+                                    : "text-slate-400 border-slate-700"
+                                )}>
+                                  {t.tier}
+                                </span>
+                                <span className="text-slate-200 truncate">{t.name}</span>
+                                <span className="text-slate-500 ml-auto">{expandedTools.has(t.name) ? "Hide" : "Details"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`${t.enabled ? "Disable" : "Enable"} ${t.name}`}
+                                disabled={!t.disableable || toolSaving}
+                                onClick={() => void handleToolToggle(t)}
+                                className={clsx(
+                                  "shrink-0 min-w-14 px-1.5 py-0.5 rounded border text-[9px] font-bold disabled:cursor-not-allowed disabled:opacity-50",
+                                  t.enabled
+                                    ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
+                                    : "text-red-300 border-red-500/30 bg-red-500/10",
+                                )}
+                              >
+                                {!t.disableable ? "LOCKED" : t.enabled ? "ON" : "OFF"}
+                              </button>
+                            </div>
+                            {expandedTools.has(t.name) && (
+                              <div className="border-t border-white/5 px-2 py-1.5 text-slate-400 space-y-1">
+                                <div>{t.description}</div>
+                                <div className="text-slate-500">Scope: {t.scope}</div>
+                                {!t.disableable && <div className="text-amber-400/80">Required verification or workflow capability; cannot be disabled.</div>}
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
+                      <div className="pl-1 pt-1 text-[9px] text-slate-500">
+                        Disabled tools are rejected by the backend with an explicit result. Verification, termination, and fix-recording workflow controls stay locked on.
+                      </div>
+                      {toolStatus && <div role="status" className="pl-1 pt-1 text-[9px] text-amber-300">{toolStatus}</div>}
                     </div>
 
                     {/* Available Models */}
@@ -1669,12 +1783,22 @@ export default function App() {
                           <Cpu className="w-3 h-3 text-amber-400/60" />
                           <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Available Models</span>
                         </div>
-                        <div className="font-mono text-[10px] space-y-1 pl-4">
+                        <div className="font-mono text-[10px] space-y-1 pl-1 max-h-40 overflow-y-auto">
                           {availModels.models.map((m) => (
-                            <div key={m} className="flex items-center gap-2">
-                              <span className={m === availModels.current ? "text-amber-400 font-bold" : "text-slate-400"}>{m}</span>
-                              {m === availModels.current && <span className="text-[9px] text-amber-500/60">● active</span>}
-                            </div>
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => handleChooseAvailableModel(m)}
+                              title={`Select ${m} for ${availModels.provider}`}
+                              className={clsx(
+                                "w-full flex items-center gap-2 text-left rounded px-1 py-0.5 hover:bg-white/5",
+                                m === availModels.current ? "text-amber-400 font-bold" : "text-slate-400",
+                              )}
+                            >
+                              <span className="truncate">{m}</span>
+                              {m === availModels.current && <span className="text-[9px] text-amber-500/60 shrink-0">● active</span>}
+                              <span className="ml-auto text-[9px] text-slate-600 shrink-0">Select</span>
+                            </button>
                           ))}
                         </div>
                       </div>

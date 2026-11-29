@@ -117,9 +117,15 @@ in a real Python service repository. You have a fixed set of tools — no shell 
 CURRENT PHASE: {phase}
 INCIDENT: {incident_summary}
 REPRODUCTION TEST: {repro_test}
+OPERATOR-DISABLED TOOLS: {disabled_tools}
 
 Available tools: read_file, list_files, search_repo, run_tests, apply_edit,
 write_regression_test, inspect_diff, create_branch, commit, write_pr_record, escalate.
+Do not invoke operator-disabled tools. A disabled-tool result is an explicit refusal;
+continue only with remaining tools or escalate.
+Use canonical arguments: read_file.path, list_files.directory,
+search_repo.pattern/directory/file_pattern, run_tests.test_path,
+apply_edit.path/old/new. Unknown arguments are rejected.
 
 Respond with EXACTLY one JSON object per turn:
 {{"action": "<tool>", "reasoning": "<why in one sentence>", "args": {{...}}}}
@@ -301,6 +307,7 @@ class AgentEngine:
                 phase=state.phase.value,
                 incident_summary=incident_summary,
                 repro_test=self.repro_test or "(none supplied; diagnose from the incident and tests)",
+                disabled_tools=", ".join(sorted(self.toolkit.disabled_tools)) or "(none)",
             )
 
             if not conversation:
@@ -512,6 +519,7 @@ class AgentEngine:
                 break
 
             # ── Policy Firewall evaluation ──────────────────────
+            tool_disabled = not self.toolkit.is_tool_enabled(action.action.value)
             policy_eval = self.firewall.evaluate(action.action.value, action.args)
             state.add_event("policy_decision", {
                 "action": action.action.value,
@@ -526,7 +534,7 @@ class AgentEngine:
                 result = ToolResult(success=False, output="", error=f"NEEDS_APPROVAL: {policy_eval.reason}")
             else:
                 # Duplicate-diff loop guard: hash edit against current file state BEFORE executing
-                if action.action == ActionType.APPLY_EDIT:
+                if action.action == ActionType.APPLY_EDIT and not tool_disabled:
                     target_path = self.toolkit.workspace / action.args.get("path", "")
                     file_sig = hashlib.sha256(target_path.read_bytes()).hexdigest()[:12] if target_path.exists() else "missing"
                     old_arg = action.args.get("old") or action.args.get("old_text", "")
@@ -541,7 +549,13 @@ class AgentEngine:
                     seen_diff_hashes.add(diff_hash)
 
                 # ── Execute tool ────────────────────────────────
-                if action.action == ActionType.RUN_TESTS:
+                if tool_disabled:
+                    result = ToolResult(
+                        success=False,
+                        output="",
+                        error=f"TOOL_DISABLED: '{action.action.value}' is disabled by the operator.",
+                    )
+                elif action.action == ActionType.RUN_TESTS:
                     result = await self.toolkit.run_tests_async(
                         action.args.get("test_path", "tests/"),
                         action.args.get("timeout", 120),
@@ -550,7 +564,7 @@ class AgentEngine:
                     result = self.toolkit.execute(action.action.value, action.args)
 
                 # Track test failure signatures & progress on run_tests
-                if action.action == ActionType.RUN_TESTS and not result.success:
+                if action.action == ActionType.RUN_TESTS and not result.success and not tool_disabled:
                     fail_count, fail_tests, sig = parse_pytest_failures(result.output)
                     attempts_log.append({
                         "step": state.total_steps,

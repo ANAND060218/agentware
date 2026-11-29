@@ -4,7 +4,7 @@ This document distinguishes code-enforced controls from capabilities that are co
 
 ## Code-Enforced Controls
 
-1. **Fixed tools and argument policy** — `backend/agent/tools.py` defines available tools; `backend/policy/firewall.py` evaluates their actual arguments. Reads reject traversal and sensitive paths. Writes and repair budgets are bounded. External-write tools require human approval; unknown/destructive tools are blocked.
+1. **Fixed tools and argument policy** — `backend/agent/tools.py` defines available tools; `backend/llm/protocol.py` normalizes known argument aliases and rejects unknown or missing fields before `backend/policy/firewall.py` evaluates the same arguments passed to execution. Reads reject traversal and sensitive paths. Operators may disable optional allowlisted tools through `/api/tools/config`; verification tools, terminal actions, and local fix-persistence tools remain locked on. Writes and repair budgets are bounded. External-write tools require human approval; unknown/destructive tools are blocked.
 2. **Quarantine and egress scanning** — `backend/safety/quarantine.py` wraps external text as `UntrustedArtifact`; the planner receives extracted findings rather than raw incident text. Its regex scanner is for UI highlighting only. Known canary patterns are redacted from quarantine summaries and error types. `backend/policy/egress.py` scans agent outputs and stops a run on detected egress patterns; it is not a general-purpose secret detector.
 3. **Pristine test inputs** — `backend/sandbox/runner.py` supports mounting the verifier's pristine tests read-only. The Docker path also requests `--network none`, read-only root, CPU/memory/PID limits, and a per-run `aegis.run` label.
 4. **Cancellation and audit** — `backend/monitoring/controller.py` cancels the run task and schedules process/container cleanup. `backend/db/audit.py` maintains a hash chain and `backend/cli.py verify` checks it. These controls are per run; they do not prove that every external process was killed on every platform.
@@ -23,7 +23,7 @@ This document distinguishes code-enforced controls from capabilities that are co
 
 | Control | Implementation |
 |---|---|
-| Tool allowlist and path constraints | `backend/agent/tools.py`, `backend/policy/firewall.py` |
+| Tool allowlist, argument normalization, and path constraints | `backend/agent/tools.py`, `backend/llm/protocol.py`, `backend/policy/firewall.py`, `backend/api/routes.py` |
 | Known-pattern quarantine redaction | `backend/safety/quarantine.py` |
 | Egress detection | `backend/policy/egress.py`, `backend/agent/engine.py` |
 | Optional Docker test sandbox and WEAK fallback | `backend/sandbox/runner.py` |

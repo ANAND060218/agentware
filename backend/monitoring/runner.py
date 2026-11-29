@@ -356,6 +356,7 @@ async def execute_run_async(
                 allowed_read_dirs=allowed_read,
                 allowed_write_dirs=allowed_write,
                 protected_paths=protected,
+                disabled_tools=settings.disabled_tools,
             )
 
             # Choose LLM client (LIVE requires API key; REPLAY serves ONLY recorded cassettes)

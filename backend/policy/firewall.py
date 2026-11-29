@@ -182,8 +182,6 @@ class PolicyFirewall:
             return PolicyEvaluation(PolicyTier.READ, PolicyDecision.ALLOW, "Inspect diff allowed", tool)
 
         raw_path = args.get("path", args.get("directory", args.get("dir", "")))
-        if tool == "list_files" and not raw_path:
-            return PolicyEvaluation(PolicyTier.READ, PolicyDecision.ALLOW, "List workspace root allowed", tool)
 
         if _is_traversal_or_abs(raw_path):
             return PolicyEvaluation(

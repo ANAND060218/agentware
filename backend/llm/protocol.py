@@ -57,6 +57,140 @@ class AgentAction(BaseModel):
     confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Evidence-based confidence")
 
 
+_ACTION_ARG_FIELDS: dict[ActionType, set[str]] = {
+    ActionType.READ_FILE: {"path"},
+    ActionType.LIST_FILES: {"directory"},
+    ActionType.SEARCH_REPO: {"pattern", "directory", "file_pattern"},
+    ActionType.RUN_TESTS: {"test_path", "timeout"},
+    ActionType.APPLY_EDIT: {"path", "old", "new"},
+    ActionType.WRITE_REGRESSION_TEST: {"filename", "content"},
+    ActionType.INSPECT_DIFF: set(),
+    ActionType.CREATE_BRANCH: {"branch_name"},
+    ActionType.COMMIT: {"message"},
+    ActionType.WRITE_PR_RECORD: {"root_cause", "diff_summary", "evidence", "confidence"},
+    ActionType.ESCALATE: {"reason", "report"},
+    ActionType.DONE: set(),
+}
+
+_ACTION_ARG_ALIASES: dict[ActionType, dict[str, str]] = {
+    ActionType.READ_FILE: {
+        "file_path": "path",
+        "filepath": "path",
+        "filename": "path",
+    },
+    ActionType.LIST_FILES: {
+        "path": "directory",
+        "dir": "directory",
+    },
+    ActionType.SEARCH_REPO: {
+        "query": "pattern",
+        "path": "directory",
+        "dir": "directory",
+        "file_glob": "file_pattern",
+    },
+    ActionType.RUN_TESTS: {
+        "path": "test_path",
+        "test_file": "test_path",
+    },
+    ActionType.APPLY_EDIT: {
+        "file_path": "path",
+        "old_text": "old",
+        "new_text": "new",
+    },
+    ActionType.WRITE_REGRESSION_TEST: {
+        "path": "filename",
+        "test_code": "content",
+    },
+    ActionType.CREATE_BRANCH: {
+        "branch": "branch_name",
+        "name": "branch_name",
+    },
+}
+
+_REQUIRED_ACTION_ARGS: dict[ActionType, set[str]] = {
+    ActionType.READ_FILE: {"path"},
+    ActionType.SEARCH_REPO: {"pattern"},
+    ActionType.APPLY_EDIT: {"path", "old", "new"},
+    ActionType.WRITE_REGRESSION_TEST: {"filename", "content"},
+    ActionType.CREATE_BRANCH: {"branch_name"},
+    ActionType.COMMIT: {"message"},
+}
+
+_STRING_ACTION_ARGS: dict[ActionType, set[str]] = {
+    ActionType.READ_FILE: {"path"},
+    ActionType.LIST_FILES: {"directory"},
+    ActionType.SEARCH_REPO: {"pattern", "directory", "file_pattern"},
+    ActionType.RUN_TESTS: {"test_path"},
+    ActionType.APPLY_EDIT: {"path", "old", "new"},
+    ActionType.WRITE_REGRESSION_TEST: {"filename", "content"},
+    ActionType.CREATE_BRANCH: {"branch_name"},
+    ActionType.COMMIT: {"message"},
+    ActionType.WRITE_PR_RECORD: {"root_cause", "diff_summary", "evidence"},
+    ActionType.ESCALATE: {"reason", "report"},
+}
+
+
+def normalize_action_args(action_type: ActionType, args: dict[str, Any]) -> dict[str, Any]:
+    """Map known provider aliases to canonical tool arguments and reject unknown fields."""
+    allowed = _ACTION_ARG_FIELDS[action_type]
+    aliases = _ACTION_ARG_ALIASES.get(action_type, {})
+    normalized: dict[str, Any] = {}
+    unknown: list[str] = []
+
+    for key, value in args.items():
+        canonical = aliases.get(key, key)
+        if canonical not in allowed:
+            unknown.append(key)
+            continue
+        if canonical in normalized and normalized[canonical] != value:
+            raise ValueError(f"Conflicting values supplied for '{canonical}'.")
+        normalized[canonical] = value
+
+    if unknown:
+        raise ValueError(
+            f"Unknown argument(s) for {action_type.value}: {', '.join(sorted(unknown))}. "
+            f"Allowed fields: {', '.join(sorted(allowed)) or '(none)'}."
+        )
+
+    if action_type == ActionType.LIST_FILES:
+        normalized.setdefault("directory", "src")
+    elif action_type == ActionType.SEARCH_REPO:
+        normalized.setdefault("directory", "src")
+    elif action_type == ActionType.RUN_TESTS:
+        normalized.setdefault("test_path", "tests/")
+
+    missing = _REQUIRED_ACTION_ARGS.get(action_type, set()) - normalized.keys()
+    if missing:
+        raise ValueError(
+            f"Missing required argument(s) for {action_type.value}: {', '.join(sorted(missing))}."
+        )
+
+    for key in _STRING_ACTION_ARGS.get(action_type, set()):
+        if key in normalized and not isinstance(normalized[key], str):
+            raise ValueError(f"Argument '{key}' for {action_type.value} must be a string.")
+
+    required_text = _REQUIRED_ACTION_ARGS.get(action_type, set()) - {"new"}
+    for key in required_text:
+        if not normalized[key].strip():
+            raise ValueError(f"Argument '{key}' for {action_type.value} must not be empty.")
+
+    if "timeout" in normalized:
+        timeout = normalized["timeout"]
+        if type(timeout) is not int or timeout < 1:
+            raise ValueError("Argument 'timeout' for run_tests must be a positive integer.")
+
+    if "confidence" in normalized:
+        confidence = normalized["confidence"]
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not 0.0 <= confidence <= 1.0
+        ):
+            raise ValueError("Argument 'confidence' for write_pr_record must be between 0 and 1.")
+
+    return normalized
+
+
 # ── Protocol ───────────────────────────────────────────────────────
 
 
@@ -102,12 +236,24 @@ class JSONActionProtocol:
         except json.JSONDecodeError as exc:
             return None, f"Invalid JSON: {exc}"
 
+        if not isinstance(data, dict):
+            return None, "Action must be a JSON object."
+
+        unknown_fields = set(data) - {"action", "reasoning", "args", "stop_reason", "confidence"}
+        if unknown_fields:
+            return None, f"Unknown action field(s): {', '.join(sorted(unknown_fields))}."
+
         try:
             action = AgentAction.model_validate(data)
-            return action, None
         except ValidationError as exc:
             errors = "; ".join(e["msg"] for e in exc.errors())
             return None, f"Schema validation failed: {errors}"
+
+        try:
+            normalized_args = normalize_action_args(action.action, action.args)
+        except ValueError as exc:
+            return None, str(exc)
+        return action.model_copy(update={"args": normalized_args}), None
 
     @staticmethod
     def build_repair_message(raw_output: str, error: str) -> str:

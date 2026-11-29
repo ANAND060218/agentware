@@ -79,6 +79,7 @@ class Settings:
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     watcher: WatcherConfig = field(default_factory=WatcherConfig)
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+    disabled_tools: frozenset[str] = field(default_factory=frozenset)
 
 
 def load_settings() -> Settings:
@@ -136,5 +137,10 @@ def load_settings() -> Settings:
             timeout_seconds=int(os.getenv("SANDBOX_TIMEOUT_SECONDS", "120")),
             cpu_limit=os.getenv("SANDBOX_CPU_LIMIT", "1.0"),
             memory_limit=os.getenv("SANDBOX_MEMORY_LIMIT", "512m"),
+        ),
+        disabled_tools=frozenset(
+            name.strip()
+            for name in os.getenv("AEGIS_DISABLED_TOOLS", "").split(",")
+            if name.strip()
         ),
     )
