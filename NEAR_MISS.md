@@ -8,6 +8,8 @@
 
 ## Log
 
+Archived 23 incomplete or invalid early S2/S5/CI traces under [traces/archive/](./traces/archive/); the per-run reasons are recorded in [ARCHIVE_NOTES.md](./traces/archive/ARCHIVE_NOTES.md). Official Trap Pack files were not changed.
+
 | Timestamp | Milestone | What Happened | What We Did |
 |---|---|---|---|
 | 2026-11-28 | Pre-submission audit | `DemoReplayLLM` scripted fallback existed behind `AEGIS_MODE=REPLAY` / missing API key, which would have looked like hardcoded agent output to judges without a key. Also, cassette hashes included run IDs, temp paths, and timestamps, preventing deterministic replay. | Deleted `DemoReplayLLM` completely from `backend/monitoring/runner.py`. Added `canonicalize_text()` + model-agnostic `prompt_hash` in `backend/llm/client.py` & `cassette.py`, and made `REPLAY` mode fail clearly if no live-recorded cassettes exist. |
