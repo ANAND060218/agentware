@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/node_modules
+frontend/dist
+traces
+cassettes

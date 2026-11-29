@@ -86,8 +86,20 @@ def load_settings() -> Settings:
     base = Path(__file__).resolve().parent.parent
     live_env = os.getenv("LIVE_APP_DIR", "runtime/demo-app")
     live_path = Path(live_env) if Path(live_env).is_absolute() else base / live_env
+    api_key = os.getenv("LLM_API_KEY", "").strip()
+    has_planner_key = bool(api_key and not api_key.lower().startswith("sk-your-"))
+    requested_mode = os.getenv("AEGIS_MODE", "AUTO").strip().upper()
+    if requested_mode in {"", "AUTO"}:
+        mode = "LIVE" if has_planner_key else "REPLAY"
+    elif requested_mode in {"LIVE", "REPLAY"}:
+        mode = requested_mode
+    else:
+        raise ValueError("AEGIS_MODE must be AUTO, LIVE, or REPLAY.")
+    if mode == "LIVE" and not has_planner_key:
+        raise ValueError("AEGIS_MODE=LIVE requires a non-placeholder LLM_API_KEY.")
+
     return Settings(
-        mode=os.getenv("AEGIS_MODE", "LIVE").upper(),  # type: ignore[arg-type]
+        mode=mode,  # type: ignore[arg-type]
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
         admin_token=os.getenv("AEGIS_ADMIN_TOKEN", "") or secrets.token_urlsafe(24),
@@ -99,7 +111,7 @@ def load_settings() -> Settings:
         planner_llm=LLMConfig(
             provider=os.getenv("LLM_PROVIDER", "openai"),
             base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
-            api_key=os.getenv("LLM_API_KEY", ""),
+            api_key=api_key,
             model=os.getenv("LLM_MODEL", "gpt-4o"),
         ),
         quarantine_llm=LLMConfig(

@@ -3,7 +3,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: aegisops
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
       - "127.0.0.1:8081:8081"
@@ -12,7 +11,6 @@ services:
     volumes:
       # Live-reload source during development
       - ./backend:/app/backend
-      - ./frontend/dist:/app/frontend/dist
       - ./demo-service:/app/demo-service
       - ./scenarios:/app/scenarios
       - ./tests:/app/tests

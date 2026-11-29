@@ -10,18 +10,20 @@ AegisOps watches a bundled FastAPI `payments` service for error spikes (or recei
 ## Quick Start (< 10 Minutes, No Personal Credentials Needed)
 
 ```bash
-# 1. Copy environment template (defaults to REPLAY/demo mode if no key is set)
+# 1. Copy the environment template (AUTO selects REPLAY when the key is a placeholder)
 cp .env.example .env
 
-# 2. Build and start AegisOps (Backend + Mission Control UI)
+# 2. Build the backend and frontend, then start AegisOps
 docker compose up --build -d
 
 # 3. Open Mission Control UI
 # http://localhost:8000
 
-# 4. Run the unattended S1 demo (or click "S1 (500)" in Mission Control)
+# 4. Run the unattended simulated-CI S1 demo
 make demo
 ```
+
+The checked-in cassettes are required for REPLAY. Startup fails with a clear error if REPLAY is selected and no cassette files are present. No local `frontend/dist` folder is needed; Docker builds the UI from `frontend/`.
 
 ### Run Tests & Official Trap Pack
 
@@ -40,9 +42,9 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 
 ## Modes & Cost
 
-- **`AEGIS_MODE=REPLAY` (or no API key):** Serves deterministic scenario/cassette responses for zero-cost judge evaluation. The UI permanently displays the `REPLAY` badge.
-- **`AEGIS_MODE=LIVE`:** Uses `LLM_PROVIDER` (`openai` / `anthropic` / `ollama` / Bedrock Mantle) + `QUARANTINE_LLM_*` with `models.yaml` per-token USD tracking and hard budget caps (`AEGIS_MAX_STEPS=50`, `AEGIS_MAX_TOKENS=200000`, `AEGIS_MAX_USD=5.00`).
-- Typical single S1 live run cost: **~$0.01–$0.03 USD** depending on model.
+- **`AEGIS_MODE=AUTO` (default):** Selects `LIVE` only when `LLM_API_KEY` is non-empty and non-placeholder; otherwise selects `REPLAY`. The active mode is shown in Mission Control and `/api/health`.
+- **`AEGIS_MODE=REPLAY`:** Uses only checked-in recorded responses; it makes no provider calls and has no LLM usage cost. A missing cassette set fails at startup; a missing matching response fails the run rather than fabricating one.
+- **`AEGIS_MODE=LIVE`:** Requires a valid `LLM_API_KEY`; uses the configured provider and `models.yaml` for cost accounting. Default hard limits are 50 steps, 200,000 tokens, and USD $5.00 per run. Provider charges vary by model and usage; no live cost is guaranteed.
 
 ---
 

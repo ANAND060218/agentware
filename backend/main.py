@@ -25,6 +25,11 @@ live_app_manager: DemoAppManager | None = None
 async def lifespan(app: FastAPI):
     global live_app_manager
     """Startup / shutdown lifecycle."""
+    if settings.mode == "REPLAY" and not any(settings.cassettes_dir.glob("*.json")):
+        raise RuntimeError(
+            f"AEGIS_MODE=REPLAY requires recorded cassette files in {settings.cassettes_dir}."
+        )
+
     # Ensure required directories exist
     settings.traces_dir.mkdir(parents=True, exist_ok=True)
     settings.cassettes_dir.mkdir(parents=True, exist_ok=True)
