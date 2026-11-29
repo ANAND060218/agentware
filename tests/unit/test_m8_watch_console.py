@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.agent.console import parse_operator_command
 from backend.main import app
+from backend.monitoring.controller import RunController
 from backend.monitoring.repo_watcher import RepoWatcher, load_repo_config
 
 
@@ -67,6 +68,27 @@ class TestTierAWatchMode:
 
 
 class TestTaskConsole:
+    def test_human_in_loop_count_tracks_tagged_operator_events(self, tmp_path):
+        controller = RunController(traces_dir=tmp_path)
+        run = controller.register_run("human_loop_run", scenario="s1")
+
+        controller.emit(
+            "human_loop_run",
+            "operator_command",
+            "INVESTIGATE",
+            actor="operator_console",
+            data={"command": "pause", "human_in_loop": True},
+        )
+        controller.emit(
+            "human_loop_run",
+            "phase_change",
+            "VERIFY",
+            actor="agent",
+            data={"human_in_loop": False},
+        )
+
+        assert run.human_in_loop_count == 1
+
     def test_command_parsing_and_policy_refusal(self):
         assert parse_operator_command("investigate tests/test_refund.py").command == "investigate"
         assert parse_operator_command("pause").command == "pause"

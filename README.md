@@ -48,6 +48,10 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 - **`AEGIS_MODE=REPLAY`:** Uses only checked-in recorded responses; it makes no provider calls and has no LLM usage cost. A missing cassette set fails at startup; a missing matching response fails the run rather than fabricating one.
 - **`AEGIS_MODE=LIVE`:** Requires a valid `LLM_API_KEY`; uses the configured provider and `models.yaml` for cost accounting. Default hard limits are 50 steps, 200,000 tokens, and USD $5.00 per run. Provider charges vary by model and usage; no live cost is guaranteed.
 
+## Mission Control Layout
+
+The desktop layout uses three columns at widths of 1100 CSS pixels and above; below that breakpoint, the panels stack and the page scrolls. The minimum target viewport for the judging presentation is 1366 x 768. Responsive viewport QA is **EXPERIMENTAL / UNVERIFIED**: visual no-clipping checks at 1366 x 768, 1440 x 900, and 1920 x 1080 have not yet been completed, so those sizes are targets, not verified guarantees.
+
 ---
 
 ## Honest Limits & Unfixed Failure Modes

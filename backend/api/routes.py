@@ -91,6 +91,7 @@ async def list_runs():
             "usd": r.usd,
             "sandbox_strength": r.sandbox_strength,
             "human_in_loop": r.human_in_loop,
+            "human_in_loop_count": r.human_in_loop_count,
         }
         for r in controller.runs.values()
     ]
@@ -115,6 +116,7 @@ async def get_run(run_id: str):
         "usd": r.usd,
         "sandbox_strength": r.sandbox_strength,
         "human_in_loop": r.human_in_loop,
+        "human_in_loop_count": r.human_in_loop_count,
         "pending_approval": r.pending_approval,
     }
 

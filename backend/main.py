@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.config import load_settings
 from backend.monitoring.demo_app import DemoAppManager
 from backend.monitoring.watcher import LogWatcher
+from backend.sandbox.runner import SandboxRunner
 
 logger = logging.getLogger("aegisops.main")
 settings = load_settings()
@@ -133,6 +134,7 @@ app.add_middleware(
 @app.get("/api/health")
 async def health():
     """Health check — returns current mode, sandbox status, and live app state."""
+    sandbox_available = await SandboxRunner(mode="docker").docker_available_async()
     app_state = None
     if live_app_manager is not None:
         app_state = {
@@ -143,7 +145,7 @@ async def health():
     return {
         "status": "ok",
         "mode": settings.mode,
-        "sandbox": settings.sandbox.mode,
+        "sandbox": "docker" if sandbox_available else "weak",
         "version": "0.1.0",
         "live_app": app_state,
     }

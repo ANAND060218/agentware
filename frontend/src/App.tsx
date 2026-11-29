@@ -53,6 +53,7 @@ interface RunDetail {
   usd: number;
   sandbox_strength: string;
   human_in_loop: boolean;
+  human_in_loop_count: number;
   pending_approval?: { id: string; tool: string; reason: string } | null;
 }
 
@@ -372,9 +373,6 @@ export default function App() {
   const [cfgStatus, setCfgStatus] = useState<string | null>(null);
   const [cfgSaving, setCfgSaving] = useState(false);
   const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "aegis-local-admin");
-  const [watchRepoPath, setWatchRepoPath] = useState("scenarios/sample_repo");
-  const [watchTestCmd, setWatchTestCmd] = useState("pytest");
-  const [watchStatus, setWatchStatus] = useState<{ connected: boolean; status: string; repo_path?: string } | null>(null);
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
   const [appSource, setAppSource] = useState("scenarios/demo_site");
@@ -416,6 +414,25 @@ export default function App() {
     const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
   }, []);
+
+  // Poll app status while connected (every 3s)
+  useEffect(() => {
+    if (!appStatus || appStatus.stage === "IDLE" || appStatus.stage === "ERROR") return;
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch("/api/app/status");
+        const status = await res.json();
+        if (!res.ok) throw new Error(status.detail || "Connected App status unavailable");
+        setAppStatus(status);
+      } catch (error) {
+        setAppStatus((current) => current ? {
+          ...current,
+          error: error instanceof Error ? error.message : "Connected App polling failed",
+        } : current);
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [appStatus?.stage]);
 
   const PROVIDER_DEFAULTS: Record<string, string> = {
     openai: "https://api.openai.com/v1",
@@ -503,32 +520,63 @@ export default function App() {
       } else {
         setAppStatus(d);
       }
+    } catch (error) {
+      setAppStatus({
+        stage: "ERROR",
+        app_status: "STOPPED",
+        app_url: "",
+        last_sha: "",
+        error: error instanceof Error ? error.message : "Unable to connect",
+      });
+    } finally {
+      setAppConnecting(false);
+    }
+  };
+
+  const handleDisconnectApp = async () => {
+    setAppConnecting(true);
+    try {
+      const res = await fetch("/api/app/stop", {
+        method: "POST",
+        headers: { "X-Admin-Token": adminToken },
+      });
+      const status = await res.json();
+      if (!res.ok) throw new Error(status.detail || "Disconnect failed");
+      setAppStatus(status);
+    } catch (error) {
+      setAppStatus((current) => ({
+        stage: current?.stage ?? "ERROR",
+        app_status: current?.app_status ?? "STOPPED",
+        app_url: current?.app_url ?? "",
+        last_sha: current?.last_sha ?? "",
+        error: error instanceof Error ? error.message : "Unable to disconnect",
+        alerts: current?.alerts,
+      }));
     } finally {
       setAppConnecting(false);
     }
   };
 
   const handleTriggerBug = async (bugId: number) => {
-    await fetch(`/api/app/trigger-bug/${bugId}`, { method: "POST" });
-    const res = await fetch("/api/app/status");
-    if (res.ok) setAppStatus(await res.json());
-  };
-
-  const handleConnectRepo = async () => {
     try {
-      const res = await fetch("/api/repos/watch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
-        body: JSON.stringify({ repo_path: watchRepoPath, test_command: watchTestCmd }),
-      });
+      const trigger = await fetch(`/api/app/trigger-bug/${bugId}`, { method: "POST" });
+      const triggerResult = await trigger.json();
+      if (!trigger.ok) throw new Error(triggerResult.detail || "Bug trigger failed");
+      const res = await fetch("/api/app/status");
       const d = await res.json();
       if (!res.ok) {
-        setWatchStatus({ connected: false, status: d.detail || "Failed" });
-      } else {
-        setWatchStatus(d);
+        throw new Error(d.detail || "Could not refresh Connected App status");
       }
-    } catch (e: any) {
-      setWatchStatus({ connected: false, status: e?.message || "Error" });
+      setAppStatus(d);
+    } catch (error) {
+      setAppStatus((current) => ({
+        stage: current?.stage ?? "ERROR",
+        app_status: current?.app_status ?? "STOPPED",
+        app_url: current?.app_url ?? "",
+        last_sha: current?.last_sha ?? "",
+        error: error instanceof Error ? error.message : "Bug trigger failed",
+        alerts: current?.alerts,
+      }));
     }
   };
 
@@ -646,17 +694,20 @@ export default function App() {
   }, [events, scrubberIdx]);
 
   const avatarState: AvatarState = useMemo(() => {
-    if (!runDetail) return "IDLE";
+    if (!runDetail) return appStatus?.stage === "WATCHING" ? "IDLE" : "SLEEP";
     if (runDetail.status === "KILLED" || runDetail.stop_reason === "KILLED") return "KILLED";
     if (runDetail.stop_reason === "FIXED") return "FIXED";
     if (runDetail.stop_reason === "REFUSED_BY_POLICY") return "BLOCKED";
     if (runDetail.stop_reason === "ESCALATED" || runDetail.stop_reason === "LOW_CONFIDENCE") return "ESCALATED";
     const ph = runDetail.phase as AvatarState;
     return STAGES.includes(ph) ? ph : "IDLE";
-  }, [runDetail]);
+  }, [appStatus?.stage, runDetail]);
 
   const isKilled = avatarState === "KILLED";
   const isLive = (runDetail?.mode ?? health.mode) === "LIVE";
+  const sandboxIsWeak = runDetail?.sandbox_strength === "WEAK" || health.sandbox.toLowerCase() === "weak";
+  const humanInLoopCount = runDetail?.human_in_loop_count ?? (runDetail?.human_in_loop ? 1 : 0);
+  const modelName = agentConfig?.model || "unknown";
 
   const triggerScenario = async (s: string) => {
     const res = await fetch(`/api/scenarios/${s}/inject`, { method: "POST" });
@@ -772,7 +823,7 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen bg-[#060910] text-slate-200 flex flex-col ${isKilled ? "killed-freeze" : ""}`}>
+    <div className={`min-h-screen bg-[#060910] text-slate-200 flex flex-col min-[1100px]:h-screen min-[1100px]:overflow-hidden ${isKilled ? "killed-freeze" : ""}`}>
       {/* Kill banner */}
       <AnimatePresence>
         {isKilled && (
@@ -785,8 +836,8 @@ export default function App() {
       </AnimatePresence>
 
       {/* ── Top Bar ─────────────────────────────────────────────────────── */}
-      <header className="h-14 border-b border-white/5 bg-[#080c12]/90 backdrop-blur-md px-5 flex items-center justify-between gap-4 z-10">
-        <div className="flex items-center gap-3">
+      <header className="min-h-14 border-b border-white/5 bg-[#080c12]/90 backdrop-blur-md px-5 py-2 flex flex-wrap items-center justify-between gap-3 z-10">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* Animated logo */}
           <div className="relative w-7 h-7">
             <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -812,20 +863,37 @@ export default function App() {
           )}>
             {isLive ? "● LIVE" : "○ REPLAY"}
           </span>
-          {runDetail?.sandbox_strength === "WEAK" && (
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-900/30 text-amber-400 border border-amber-600/30">
-              ⚠ SANDBOX WEAK · EXPERIMENTAL
-            </span>
-          )}
+          <span
+            className={clsx(
+              "px-2 py-0.5 rounded text-[10px] font-mono border",
+              sandboxIsWeak
+                ? "bg-amber-900/30 text-amber-400 border-amber-600/30"
+                : "bg-sky-900/20 text-sky-300 border-sky-600/30"
+            )}
+          >
+            {sandboxIsWeak ? "⚠ SANDBOX WEAK · EXPERIMENTAL" : "SANDBOX DOCKER"}
+          </span>
+          <span
+            title={`Model: ${modelName}`}
+            className="max-w-36 truncate px-2 py-0.5 rounded border border-white/10 bg-white/5 text-[10px] font-mono text-slate-300"
+          >
+            MODEL {modelName}
+          </span>
+          <span className="px-2 py-0.5 rounded border border-amber-500/20 bg-amber-500/5 text-[10px] font-mono text-amber-300">
+            HUMAN {humanInLoopCount}
+          </span>
         </div>
 
         {/* Right stats */}
-        <div className="flex items-center gap-4">
-          <div className="hidden md:flex items-center gap-4 font-mono text-xs text-slate-500">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-slate-500">
             <span>PHASE <strong className="text-slate-200 ml-1">{runDetail?.phase ?? "IDLE"}</strong></span>
             <span>STEPS <strong className="text-slate-200 ml-1">{runDetail?.steps ?? 0}/50</strong></span>
             <span>TOKENS <strong className="text-slate-200 ml-1">{(runDetail?.tokens ?? 0).toLocaleString()}</strong></span>
-            <span>COST <strong className="text-emerald-400 ml-1">${(runDetail?.usd ?? 0).toFixed(4)}</strong></span>
+            <span>
+              COST <strong className="text-emerald-400 ml-1">${(runDetail?.usd ?? 0).toFixed(4)}</strong>
+              {!isLive && (runDetail?.usd ?? 0) === 0 && <strong className="ml-1 text-slate-400">SELF-HOSTED</strong>}
+            </span>
             <span>TIME <strong className="text-slate-200 ml-1">{elapsed}s</strong></span>
           </div>
 
@@ -849,10 +917,10 @@ export default function App() {
       )}
 
       {/* ── 3-Column Grid ───────────────────────────────────────────────── */}
-      <div className="flex-1 grid grid-cols-12 gap-3 p-3 overflow-hidden min-h-0">
+      <div className="flex-1 grid grid-cols-1 min-[1100px]:grid-cols-12 gap-3 p-3 min-h-0">
 
         {/* ── LEFT: Agent + Stepper + Controls ── */}
-        <aside className="col-span-3 flex flex-col gap-3 overflow-y-auto">
+        <aside className="col-span-12 min-[1100px]:col-span-3 flex flex-col gap-3 min-[1100px]:overflow-y-auto min-h-0 pr-1">
 
           {/* Agent card */}
           <GlowCard className="p-5 flex flex-col items-center gap-4" glow="amber">
@@ -976,18 +1044,18 @@ export default function App() {
                   className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 min-w-0"
                 />
                 <button
-                  onClick={handleConnectApp}
+                  onClick={appStatus?.stage === "WATCHING" ? handleDisconnectApp : handleConnectApp}
                   disabled={appConnecting}
                   className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold shrink-0"
                 >
-                  {appConnecting ? "…" : "Start"}
+                  {appConnecting ? "…" : appStatus?.stage === "WATCHING" ? "Stop" : "Connect"}
                 </button>
               </div>
               <div className="text-[9px] text-amber-300/80">
                 Public GitHub repos are disabled until isolated execution is implemented.
               </div>
               {/* Setup Stages */}
-              <div className="grid grid-cols-4 gap-1 text-center text-[9px]">
+              <div className="grid grid-cols-2 gap-1 text-center text-[9px] min-[1100px]:grid-cols-4">
                 {["CLONING", "BUILDING", "STARTING", "WATCHING"].map((st) => (
                   <div
                     key={st}
@@ -998,7 +1066,7 @@ export default function App() {
                         : "border-white/5 text-slate-600"
                     )}
                   >
-                    {st.slice(0, 5)}
+                    {st}
                   </div>
                 ))}
               </div>
@@ -1027,8 +1095,21 @@ export default function App() {
               {appStatus?.alerts && appStatus.alerts.length > 0 && (
                 <div className="space-y-1 pt-1 border-t border-white/5 max-h-20 overflow-y-auto">
                   {appStatus.alerts.map((a) => (
-                    <div key={a.id} className="text-[9px] text-amber-300 truncate">
-                      [{a.flow}:{a.status}] {a.message}
+                    <div key={a.id} className="flex items-center justify-between gap-2 text-[9px]">
+                      <span className="min-w-0 truncate text-amber-300">
+                        [{a.flow}:{a.status}] {a.message}
+                      </span>
+                      {a.run_id && (
+                        <button
+                          onClick={() => {
+                            if (a.run_id) setActiveRunId(a.run_id);
+                            setActiveTab("feed");
+                          }}
+                          className="shrink-0 text-sky-300 underline"
+                        >
+                          Open run
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1036,47 +1117,10 @@ export default function App() {
             </div>
           </GlowCard>
 
-          {/* Tier A Watch Mode: Connect Repo */}
-          <GlowCard className="p-3 space-y-2">
-            <SectionHeader
-              icon={<GitBranch className="w-3.5 h-3.5" />}
-              title="Connect Repo (Watch)"
-              badge={watchStatus?.connected ? "WATCHING" : undefined}
-            />
-            <div className="space-y-1.5 font-mono text-[10px]">
-              <input
-                type="text"
-                value={watchRepoPath}
-                onChange={(e) => setWatchRepoPath(e.target.value)}
-                placeholder="Repo path (e.g. scenarios/sample_repo)"
-                className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200"
-              />
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={watchTestCmd}
-                  onChange={(e) => setWatchTestCmd(e.target.value)}
-                  placeholder="pytest"
-                  className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-300 min-w-0"
-                />
-                <button
-                  onClick={handleConnectRepo}
-                  className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 font-bold shrink-0"
-                >
-                  Watch
-                </button>
-              </div>
-              {watchStatus && (
-                <div className={watchStatus.connected ? "text-emerald-400 truncate" : "text-red-400 truncate"}>
-                  {watchStatus.status}
-                </div>
-              )}
-            </div>
-          </GlowCard>
         </aside>
 
         {/* ── CENTER: Live Feed / Diff / Report / Trap Pack ── */}
-        <main className="col-span-6 flex flex-col min-h-0 overflow-hidden rounded-xl border border-white/5 bg-[#0d1117]/80 backdrop-blur-sm">
+        <main className="col-span-12 min-[1100px]:col-span-6 flex flex-col min-h-[65vh] min-[1100px]:min-h-0 overflow-hidden rounded-xl border border-white/5 bg-[#0d1117]/80 backdrop-blur-sm">
           {/* Tab bar */}
           <div className="border-b border-white/5 px-3 flex gap-0.5 bg-[#080c12]/60 shrink-0">
             {(
@@ -1268,7 +1312,7 @@ export default function App() {
         </main>
 
         {/* ── RIGHT: Policy FW / Input FW / Approvals ── */}
-        <aside className="col-span-3 flex flex-col gap-3 overflow-y-auto">
+        <aside className="col-span-12 min-[1100px]:col-span-3 flex flex-col gap-3 min-[1100px]:overflow-y-auto min-h-0 pl-1">
 
           {/* Policy Firewall */}
           <GlowCard className="p-3 flex-1 overflow-y-auto" glow="amber">

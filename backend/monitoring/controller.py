@@ -58,6 +58,7 @@ class ManagedRun:
     report: str | None = None
     stop_reason: str | None = None
     human_in_loop: bool = False
+    human_in_loop_count: int = 0
     sandbox_strength: str = "STRONG"
     steps: int = 0
     tokens: int = 0
@@ -95,6 +96,8 @@ class RunController:
             data=data,
             policy_decision=policy_decision,
         )
+        if data and data.get("human_in_loop") is True:
+            managed.human_in_loop_count += 1
         self.bus.publish(run_id, event)
         return event
 
