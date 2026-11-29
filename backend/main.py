@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,6 +16,7 @@ from backend.config import load_settings
 from backend.monitoring.demo_app import DemoAppManager
 from backend.monitoring.watcher import LogWatcher
 
+logger = logging.getLogger("aegisops.main")
 settings = load_settings()
 live_app_manager: DemoAppManager | None = None
 
@@ -45,12 +47,7 @@ async def lifespan(app: FastAPI):
     api_routes.set_demo_app_manager(app_manager)
     live_app_manager = app_manager
     if settings.demo_app_autostart:
-        try:
-            started = await app_manager.start(wait=True)
-            if not started:
-                logger.warning("Demo app did not start; Connected App Mode will show DOWN")
-        except Exception as exc:
-            logger.error("Demo app start failed: %s", exc)
+        asyncio.create_task(app_manager.start(wait=False))
 
     # Start background LogWatcher for zero-click autonomous incident detection
     from backend.api.routes import controller
