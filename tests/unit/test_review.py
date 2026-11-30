@@ -105,7 +105,7 @@ def test_git_errors_redact_github_token():
 
 def _pending_run(tmp_path, controller, run_id="run_review"):
     repo, patch_path = _repo(tmp_path)
-    managed = controller.register_run(run_id=run_id, scenario="test", mode="REPLAY")
+    managed = controller.register_run(run_id=run_id, scenario="test")
     managed.status = "FIXED"
     managed.stop_reason = "FIXED"
     managed.review_status = "PENDING"

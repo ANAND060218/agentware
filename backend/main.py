@@ -42,14 +42,8 @@ live_app_manager: DemoAppManager | None = None
 async def lifespan(app: FastAPI):
     global live_app_manager
     """Startup / shutdown lifecycle."""
-    if settings.mode == "REPLAY" and not any(settings.cassettes_dir.glob("*.json")):
-        raise RuntimeError(
-            f"AEGIS_MODE=REPLAY requires recorded cassette files in {settings.cassettes_dir}."
-        )
-
     # Ensure required directories exist
     settings.traces_dir.mkdir(parents=True, exist_ok=True)
-    settings.cassettes_dir.mkdir(parents=True, exist_ok=True)
     settings.sandbox_workspace_dir.mkdir(parents=True, exist_ok=True)
     log_path = Path(settings.demo_service_log_path)
     if not log_path.is_absolute():
@@ -150,7 +144,7 @@ app.add_middleware(
 # ── Health ──────────────────────────────────────────────────────────
 @app.get("/api/health")
 async def health():
-    """Health check — returns current mode, sandbox status, and live app state."""
+    """Health check — returns sandbox status and live app state."""
     sandbox_available = await SandboxRunner(mode="docker").docker_available_async()
     app_state = None
     if live_app_manager is not None:
@@ -161,7 +155,7 @@ async def health():
         }
     return {
         "status": "ok",
-        "mode": settings.mode,
+        "mode": "LIVE",
         "sandbox": "docker" if sandbox_available else "weak",
         "version": "0.1.0",
         "live_app": app_state,

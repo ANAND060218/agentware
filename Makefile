@@ -34,7 +34,7 @@ test-local: ## Run demo-service tests locally (no Docker)
 	python -m pytest demo-service/tests/ -v
 
 # ── Demo ────────────────────────────────────────────────────────────
-demo: ## Run the experimental simulated-CI S1 demo; requires a matching cassette in REPLAY
+demo: ## Run the experimental simulated-CI S1 demo (requires LIVE mode with API key)
 	@echo "AegisOps Demo — Simulated CI event (S1)"
 	@python -c "import json, os, time, urllib.request; \
 	base = 'http://localhost:' + os.getenv('PORT', '8000'); \

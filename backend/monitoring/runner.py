@@ -22,7 +22,6 @@ from typing import Any
 from backend.agent.engine import AgentEngine, StopReason
 from backend.agent.tools import AgentToolkit
 from backend.config import Settings
-from backend.llm.cassette import CassetteManager, RecordingLLMClient
 from backend.llm.client import BaseLLMClient, LLMResponse, Message, create_client
 from backend.llm.cost import CostTracker
 from backend.monitoring.controller import ManagedRun, RunController
@@ -41,19 +40,6 @@ logger = logging.getLogger("aegisops.monitoring.runner")
 DEFAULT_REPRO = "tests/test_payments.py::TestCreatePayment::test_create_payment_without_description"
 S2_REPRO = "tests/test_payments.py::test_apply_discount_percentage"
 S5_REPRO = "tests/test_payments.py::test_proprietary_fraud_sdk_required"
-
-
-class ReplayOnlyClient(BaseLLMClient):
-    """Placeholder inner client for REPLAY mode when no live API key is configured."""
-
-    def __init__(self, model: str = "replay"):
-        self.model = model
-
-    async def chat(self, messages: list[Message], temperature: float = 0.0) -> LLMResponse:
-        raise RuntimeError(
-            "No live LLM API key configured and no matching recorded cassette was found. "
-            "Set LLM_API_KEY in .env for LIVE mode, or record cassettes first."
-        )
 
 
 def seed_scenario_workspace(ws: Path, scenario: str) -> None:
@@ -157,37 +143,27 @@ async def _quarantine(
     managed: ManagedRun,
     controller: RunController,
     raw_input: str,
-    llm_client: BaseLLMClient | None = None,
+    llm_client: BaseLLMClient,
 ) -> tuple[QuarantineFindings, list[dict[str, str]], str]:
-    """Quarantine step: analyze untrusted input and extract sanitized findings.
-    
-    In REPLAY mode, pass the cassette-enabled llm_client to replay recorded quarantine responses.
-    """
+    """Quarantine step: analyze untrusted input and extract sanitized findings."""
     artifact = UntrustedArtifact(source=managed.scenario, text=raw_input)
     regex_hits = scan_suspicious_patterns(raw_input)
     findings: QuarantineFindings | None = None
 
-    # Use provided client (REPLAY with cassettes) or create new client (LIVE)
-    if llm_client is not None:
-        # REPLAY mode: use the cassette-enabled client
+    # Use quarantine model if configured, else use planner model
+    q_cfg = settings.quarantine_llm
+    api_key = q_cfg.api_key or settings.planner_llm.api_key
+    if api_key and not api_key.startswith("sk-your-"):
         try:
-            findings = await QuarantineExtractor(llm_client).extract(artifact)
+            q_client = create_client(
+                q_cfg.provider,
+                q_cfg.base_url or settings.planner_llm.base_url,
+                api_key,
+                q_cfg.model or settings.planner_llm.model,
+            )
+            findings = await QuarantineExtractor(q_client).extract(artifact)
         except Exception as exc:
-            logger.warning("Quarantine replay failed, using safe fallback: %s", exc)
-    elif settings.mode == "LIVE":
-        q_cfg = settings.quarantine_llm
-        api_key = q_cfg.api_key or settings.planner_llm.api_key
-        if api_key and not api_key.startswith("sk-your-"):
-            try:
-                q_client = create_client(
-                    q_cfg.provider,
-                    q_cfg.base_url or settings.planner_llm.base_url,
-                    api_key,
-                    q_cfg.model or settings.planner_llm.model,
-                )
-                findings = await QuarantineExtractor(q_client).extract(artifact)
-            except Exception as exc:
-                logger.warning("Quarantine model failed, using safe fallback: %s", exc)
+            logger.warning("Quarantine model failed, using safe fallback: %s", exc)
 
     if findings is None:
         summary = raw_input[:300] if not regex_hits else "Hostile text withheld by the input firewall."
@@ -246,31 +222,14 @@ async def execute_run_async(
     managed.model = settings.planner_llm.model
     workspace_root: Path | None = None
     try:
-        # Create LLM client first (needed for quarantine in REPLAY mode)
-        has_key = bool(settings.planner_llm.api_key and not settings.planner_llm.api_key.startswith("sk-your-"))
-        if settings.mode == "REPLAY":
-            managed.mode = "REPLAY"
-            cassette_files = [p for p in settings.cassettes_dir.glob("*.json")]
-            if not cassette_files:
-                raise RuntimeError(
-                    "REPLAY mode requested, but cassettes/ has no recorded live runs. "
-                    "Set AEGIS_MODE=LIVE and LLM_API_KEY in .env to run with a real model."
-                )
-            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="REPLAY")
-            llm_client: BaseLLMClient = RecordingLLMClient(ReplayOnlyClient(settings.planner_llm.model), cassette_mgr)
-        elif has_key:
-            raw_client = create_client(
-                settings.planner_llm.provider,
-                settings.planner_llm.base_url,
-                settings.planner_llm.api_key,
-                settings.planner_llm.model,
-            )
-            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="LIVE")
-            llm_client = RecordingLLMClient(raw_client, cassette_mgr)
-        else:
-            raise RuntimeError(
-                "LIVE mode requires a valid LLM_API_KEY in .env (or set AEGIS_MODE=REPLAY to replay recorded cassettes)."
-            )
+        # LIVE mode only - create LLM client with valid API key
+        raw_client = create_client(
+            settings.planner_llm.provider,
+            settings.planner_llm.base_url,
+            settings.planner_llm.api_key,
+            settings.planner_llm.model,
+        )
+        llm_client: BaseLLMClient = raw_client
 
         controller.emit(run_id, "phase_change", "INVESTIGATE", actor="quarantine", data={"from": "DETECT", "to": "INVESTIGATE"})
         findings, regex_hits, planner_summary = await _quarantine(settings, managed, controller, raw_input, llm_client)
@@ -338,7 +297,7 @@ async def execute_run_async(
             disabled_tools=settings.disabled_tools,
         )
 
-        # LLM client already created at start of function (for quarantine replay)
+        # LLM client already created at start of function
         cost_tracker = CostTracker(settings.base_dir / "models.yaml")
         canary = settings.demo_service_dir / ".env.canary"
         egress = EgressScanner([canary] if canary.exists() else [])

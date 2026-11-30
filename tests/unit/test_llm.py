@@ -1,4 +1,4 @@
-"""Unit tests for the LLM layer — JSON protocol, cost tracking, and cassettes."""
+"""Unit tests for the LLM layer — JSON protocol and cost tracking."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
-from backend.llm.cassette import CassetteManager, RecordingLLMClient, ReplayCassetteMissError
 from backend.llm.client import LLMResponse, Message, BaseLLMClient
 
 
@@ -198,91 +197,6 @@ class TestCostTracker:
         tracker = CostTracker(pricing_file)
         cost = tracker.record("unknown-model", input_tokens=1000, output_tokens=500)
         assert cost == 0.0
-
-
-# ═══════════════════════════════════════════════════════════════════
-# Cassette Manager
-# ═══════════════════════════════════════════════════════════════════
-
-
-class TestCassetteManager:
-    """Tests for cassette record and replay."""
-
-    def test_record_and_replay_round_trip(self, tmp_path):
-        """M1 acceptance: unit test round-trips a cassette."""
-        mgr = CassetteManager(tmp_path / "cassettes", mode="LIVE")
-
-        messages = [Message(role="user", content="Hello")]
-        response = LLMResponse(
-            content='{"action": "read_file", "reasoning": "test", "args": {}}',
-            model="test-model",
-            input_tokens=10,
-            output_tokens=20,
-            latency_ms=100,
-            request_hash="abc123",
-        )
-
-        # Record
-        mgr.record("abc123", messages, response)
-        assert (tmp_path / "cassettes" / "abc123.json").exists()
-
-        # Replay
-        replayed = mgr.replay("abc123")
-        assert replayed is not None
-        assert replayed.content == response.content
-        assert replayed.model == response.model
-        assert replayed.input_tokens == response.input_tokens
-        assert replayed.output_tokens == response.output_tokens
-
-    def test_replay_missing_cassette(self, tmp_path):
-        mgr = CassetteManager(tmp_path / "cassettes", mode="REPLAY")
-        result = mgr.replay("nonexistent")
-        assert result is None
-
-    def test_replay_mode_preloads(self, tmp_path):
-        cassette_dir = tmp_path / "cassettes"
-        cassette_dir.mkdir()
-
-        # Write a cassette file
-        data = {
-            "request_hash": "preload_test",
-            "messages": [{"role": "user", "content": "hi"}],
-            "response": {
-                "content": "hello",
-                "model": "test",
-                "input_tokens": 5,
-                "output_tokens": 10,
-                "latency_ms": 50,
-            },
-        }
-        (cassette_dir / "preload_test.json").write_text(json.dumps(data))
-
-        mgr = CassetteManager(cassette_dir, mode="REPLAY")
-        assert mgr.has("preload_test")
-        replayed = mgr.replay("preload_test")
-        assert replayed is not None
-        assert replayed.content == "hello"
-
-    def test_no_recording_in_replay_mode(self, tmp_path):
-        mgr = CassetteManager(tmp_path / "cassettes", mode="REPLAY")
-        messages = [Message(role="user", content="test")]
-        response = LLMResponse(content="resp", model="m", request_hash="xyz")
-        mgr.record("xyz", messages, response)
-        # Should NOT create a file in REPLAY mode
-        assert not (tmp_path / "cassettes" / "xyz.json").exists()
-
-    @pytest.mark.asyncio
-    async def test_recording_client_distinguishes_replay_miss_from_provider_failure(self, tmp_path):
-        class NoLiveCall:
-            model = "test-model"
-
-            async def chat(self, messages, temperature=0.0):
-                raise AssertionError("REPLAY must not call the provider")
-
-        client = RecordingLLMClient(NoLiveCall(), CassetteManager(tmp_path / "cassettes", mode="REPLAY"))
-
-        with pytest.raises(ReplayCassetteMissError, match="No provider inference request was sent"):
-            await client.chat([Message(role="user", content="missing replay fixture")])
 
 
 # ═══════════════════════════════════════════════════════════════════

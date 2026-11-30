@@ -1,27 +1,19 @@
-"""Configuration mode selection tests."""
+"""Configuration tests."""
 
 import pytest
 
 from backend.config import load_settings
 
 
-def test_auto_mode_selects_replay_without_a_real_key(monkeypatch):
-    monkeypatch.setenv("AEGIS_MODE", "AUTO")
+def test_live_mode_requires_real_key(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "sk-your-key-here")
 
-    assert load_settings().mode == "REPLAY"
+    with pytest.raises(ValueError, match="LLM_API_KEY is required"):
+        load_settings()
 
 
-def test_auto_mode_selects_live_with_a_real_key(monkeypatch):
-    monkeypatch.setenv("AEGIS_MODE", "AUTO")
+def test_live_mode_works_with_real_key(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "live-key-is-configured")
 
-    assert load_settings().mode == "LIVE"
-
-
-def test_explicit_live_mode_fails_clearly_without_a_real_key(monkeypatch):
-    monkeypatch.setenv("AEGIS_MODE", "LIVE")
-    monkeypatch.setenv("LLM_API_KEY", "sk-your-key-here")
-
-    with pytest.raises(ValueError, match="requires a non-placeholder LLM_API_KEY"):
-        load_settings()
+    settings = load_settings()
+    assert settings.mode == "LIVE"

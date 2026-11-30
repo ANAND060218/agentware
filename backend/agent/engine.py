@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from backend.llm.client import BaseLLMClient, Message, LLMResponse
-from backend.llm.cassette import ReplayCassetteMissError
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
 from backend.agent.confidence import ConfidenceEvidence, compute_confidence
@@ -331,16 +330,6 @@ class AgentEngine:
                 response = await self.llm.chat(conversation)
                 self.cost.record(response.model, response.input_tokens, response.output_tokens)
                 consecutive_llm_errors = 0
-            except ReplayCassetteMissError as exc:
-                state.stop_reason = StopReason.ESCALATED
-                state.report = (
-                    "REPLAY cassette missing for this prompt. No live LLM request was made. "
-                    "Record this prompt during the approved live evidence step, then retry in REPLAY. "
-                    f"{exc}"
-                )
-                state.add_event("llm_error", {"error": str(exc), "kind": "replay_cassette_missing"})
-                state.add_event("stop", {"reason": "ESCALATED", "error": state.report})
-                break
             except Exception as exc:
                 consecutive_llm_errors += 1
                 logger.error("[%s] LLM call failed (%d/%d): %s", state.run_id, consecutive_llm_errors, max_consecutive_llm_errors, exc)

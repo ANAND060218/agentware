@@ -53,7 +53,7 @@ interface AuditEvent {
 interface RunDetail {
   run_id: string;
   scenario: string;
-  mode: "LIVE" | "REPLAY";
+  mode: "LIVE";
   status: string;
   phase: string;
   stop_reason?: string | null;
@@ -98,7 +98,6 @@ interface TrapPackReport {
 type ActionFeedback = { kind: "success" | "error"; message: string };
 
 interface AgentConfig {
-  mode: string;
   provider: string;
   base_url: string;
   model: string;
@@ -565,7 +564,7 @@ const BootScreen: React.FC = () => (
 
 export default function App() {
   const [booting, setBooting] = useState(true);
-  const [health, setHealth] = useState<{ mode: string; sandbox: string }>({ mode: "REPLAY", sandbox: "docker" });
+  const [health, setHealth] = useState<{ mode: string; sandbox: string }>({ mode: "LIVE", sandbox: "docker" });
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -591,7 +590,6 @@ export default function App() {
   const [cfgApiKey, setCfgApiKey] = useState("");
   const [cfgModel, setCfgModel] = useState("");
   const [cfgCustomModel, setCfgCustomModel] = useState("");
-  const [cfgMode, setCfgMode] = useState("LIVE");
   const [cfgFetchedModels, setCfgFetchedModels] = useState<string[]>([]);
   const [cfgStatus, setCfgStatus] = useState<string | null>(null);
   const [cfgSaving, setCfgSaving] = useState(false);
@@ -633,7 +631,7 @@ export default function App() {
   useEffect(() => {
     fetch("/api/health")
       .then((r) => r.json())
-      .then((d) => setHealth({ mode: d.mode || "REPLAY", sandbox: d.sandbox || "docker" }))
+      .then((d) => setHealth({ mode: d.mode || "LIVE", sandbox: d.sandbox || "docker" }))
       .catch(() => {});
     fetch("/api/config")
       .then((r) => r.json())
@@ -642,7 +640,6 @@ export default function App() {
         setCfgProvider(c.provider);
         setCfgBaseUrl(c.base_url);
         setCfgModel(c.model);
-        setCfgMode(c.mode);
       })
       .catch(() => {});
     fetch("/api/models")
@@ -807,7 +804,6 @@ export default function App() {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({
-          mode: cfgMode,
           provider: cfgProvider,
           base_url: cfgBaseUrl,
           api_key: cfgApiKey || undefined,
@@ -815,7 +811,6 @@ export default function App() {
         }),
       });
       setAgentConfig(updated);
-      setHealth((h) => ({ ...h, mode: updated.mode }));
       const mRes = await fetch("/api/models");
       if (mRes.ok) setAvailModels(await mRes.json());
       setCfgApiKey("");
@@ -1116,7 +1111,6 @@ export default function App() {
   }, [appStatus?.stage, runDetail]);
 
   const isKilled = avatarState === "KILLED";
-  const isLive = (runDetail?.mode ?? health.mode) === "LIVE";
   const sandboxIsWeak = runDetail?.sandbox_strength === "WEAK" || health.sandbox.toLowerCase() === "weak";
   const humanInLoopCount = runDetail?.human_in_loop_count ?? (runDetail?.human_in_loop ? 1 : 0);
   const modelName = agentConfig?.model || "unknown";
@@ -1433,11 +1427,9 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
           {runDetail && <StatusBadge status={runDetail.stop_reason ?? runDetail.status} />}
           <span className={clsx(
             "px-2 py-0.5 rounded text-[10px] font-mono font-bold border",
-            isLive
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-              : "bg-slate-800 border-slate-700 text-slate-400"
+            "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
           )}>
-            {isLive ? "● LIVE" : "○ REPLAY"}
+            ● LIVE
           </span>
           <span
             className={clsx(
@@ -1468,7 +1460,6 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
             <span>TOKENS <strong className="text-slate-200 ml-1">{(runDetail?.tokens ?? 0).toLocaleString()}</strong></span>
             <span>
               COST <strong className="text-emerald-400 ml-1">${(runDetail?.usd ?? 0).toFixed(4)}</strong>
-              {!isLive && (runDetail?.usd ?? 0) === 0 && <strong className="ml-1 text-slate-400">SELF-HOSTED</strong>}
             </span>
             <span>TIME <strong className="text-slate-200 ml-1">{elapsed}s</strong></span>
           </div>
@@ -2219,7 +2210,7 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
             </div>
             <div className="font-mono text-[11px] space-y-1.5">
               {[
-                ["Mode",    isLive ? "LIVE" : "REPLAY",   isLive ? "text-emerald-400" : "text-slate-400"],
+                ["Mode",    "LIVE",   "text-emerald-400"],
                 ["Sandbox", runDetail?.sandbox_strength === "WEAK" ? "WEAK" : health.sandbox.toUpperCase(),
                   runDetail?.sandbox_strength === "WEAK" ? "text-amber-400" : "text-sky-400"],
                 ["Policy",  "ACTIVE",                      "text-emerald-400"],
@@ -2274,12 +2265,6 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                         <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">LLM &amp; Provider Settings</span>
                       </div>
 
-                      {agentConfig.mode === "REPLAY" && (
-                        <div role="status" className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-200">
-                          REPLAY is active: provider tests do not enable inference. Select MODE: LIVE and Apply to make runs call the configured model; live calls may incur provider charges.
-                        </div>
-                      )}
-
                       <div className="space-y-1.5 font-mono text-[10px]">
                         <div className="grid grid-cols-2 gap-1.5">
                           <select
@@ -2290,14 +2275,6 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                             {providerCatalog.map((provider) => (
                               <option key={provider.id} value={provider.id}>{provider.label}</option>
                             ))}
-                          </select>
-                          <select
-                            value={cfgMode}
-                            onChange={(e) => setCfgMode(e.target.value)}
-                            className="bg-black/50 border border-white/10 rounded px-1.5 py-1 text-slate-200"
-                          >
-                            <option value="LIVE">MODE: LIVE</option>
-                            <option value="REPLAY">MODE: REPLAY</option>
                           </select>
                         </div>
 
@@ -2379,7 +2356,7 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                           className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
                         />
                         <div className="text-[9px] text-slate-500">
-                          Fetch lists provider model IDs; Test checks the provider separately. Runs use the selected mode: REPLAY requires a matching cassette and sends no inference request, while LIVE calls the model.
+                          Fetch lists provider model IDs; Test checks the provider separately. LIVE mode calls the model and may incur provider charges.
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-0.5">

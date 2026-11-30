@@ -22,7 +22,7 @@ env/
 **/node_modules
 frontend/dist
 
-# === Runtime data (logs only, cassettes needed for REPLAY) ===
+# === Runtime data (logs only) ===
 traces/
 *.log
 

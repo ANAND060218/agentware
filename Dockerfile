@@ -38,12 +38,11 @@ COPY backend/ /app/backend/
 COPY demo-service/ /app/demo-service/
 COPY scenarios/ /app/scenarios/
 COPY tests/ /app/tests/
-COPY cassettes/ /app/cassettes/
 COPY models.yaml /app/models.yaml
 COPY --from=frontend-build /frontend/dist/ /app/frontend/dist/
 
 # Create runtime dirs
-RUN mkdir -p /app/traces /app/cassettes /app/demo-service/logs
+RUN mkdir -p /app/traces /app/demo-service/logs
 
 # Expose port
 EXPOSE 8000

@@ -11,5 +11,3 @@ services:
       - ./tests:/app/tests
       - ./models.yaml:/app/models.yaml
       - ./.env:/app/.env
-      # Writable cassettes for recording
-      - ./cassettes:/app/cassettes

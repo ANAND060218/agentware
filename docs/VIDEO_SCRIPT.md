@@ -1,14 +1,14 @@
 # AegisOps Demo Video Script (3:00 Maximum)
 
-This is an evidence-led script for the current prototype, not a claim that the incomplete flows work. Do not record a successful autonomous repair unless the exact run ends in `FIXED` and its audit chain verifies. The keyless simulated-CI S1 path currently escalates because no matching cassette exists.
+This is an evidence-led script for the current prototype, not a claim that the incomplete flows work. Do not record a successful autonomous repair unless the exact run ends in `FIXED` and its audit chain verifies. A valid `LLM_API_KEY` is required for all operations.
 
 ## 0:00–0:25 — What AegisOps is
 
 Show the repository and explain that this is a local incident-response prototype for a bundled demo service. Say that CI events are simulated, public GitHub repositories are disabled, and the app does not create real GitHub pull requests.
 
-## 0:25–0:50 — Clean-checkout REPLAY
+## 0:25–0:50 — Clean-checkout LIVE mode
 
-Show the exact setup from `DEMO_CHECKLIST.md`. Open `/api/health`, then Mission Control. Point out the `REPLAY` badge and explain that no provider key is needed for startup; REPLAY makes no model calls. Do not imply that this proves a successful fix.
+Show the exact setup from `DEMO_CHECKLIST.md`. Open `/api/health`, then Mission Control. Point out the `LIVE` badge and explain that a valid provider key is required. The system shows a clear error if the key is missing or is a placeholder.
 
 ## 0:50–1:15 — Mission Control and limits
 

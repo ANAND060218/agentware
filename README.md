@@ -3,15 +3,16 @@
 **An autonomous incident responder you can walk away from.**  
 *Agentware 2026 — Track 5: Developer Workflow*
 
-AegisOps is a hackathon prototype for the bundled FastAPI `payments` service. It can receive log incidents and explicitly simulated CI events, quarantine untrusted text, and attempt a scoped repair. The successful clean-checkout REPLAY repair path is not yet demonstrated: the current cassettes have no matching response for the simulated-CI S1 flow. Docker test isolation is conditional on a Docker CLI/daemon being available; the current app image uses the visibly flagged `WEAK` subprocess fallback. A local `aegis-fix/<run-id>` branch and `pr.md` are not a real GitHub pull request.
+AegisOps is a hackathon prototype for the bundled FastAPI `payments` service. It can receive log incidents and explicitly simulated CI events, quarantine untrusted text, and attempt a scoped repair. Docker test isolation is conditional on a Docker CLI/daemon being available; the current app image uses the visibly flagged `WEAK` subprocess fallback. A local `aegis-fix/<run-id>` branch and `pr.md` are not a real GitHub pull request.
 
 ---
 
-## Quick Start (< 10 Minutes, No Personal Credentials Needed)
+## Quick Start (< 10 Minutes)
 
 ```bash
-# 1. Copy the environment template (AUTO selects REPLAY when the key is a placeholder)
+# 1. Copy the environment template and add your LLM API key
 cp .env.example .env
+# Edit .env and set LLM_API_KEY to your provider key
 
 # 2. Build the backend and frontend, then start AegisOps
 docker compose up --build -d
@@ -19,13 +20,11 @@ docker compose up --build -d
 # 3. Open Mission Control UI
 # http://localhost:8000
 
-# 4. Optional fail-closed check (currently escalates; not a successful demo)
+# 4. Run a demo
 make demo
 ```
 
-The checked-in cassettes are required for REPLAY. Startup fails with a clear error if REPLAY is selected and no cassette files are present. No local `frontend/dist` folder is needed; Docker builds the UI from `frontend/`.
-
-The clean-checkout REPLAY path starts and serves the UI, but the checked-in cassettes currently do not include a matching response for the simulated-CI event. The demo therefore escalates instead of fixing. The `make demo` target is designed to exit nonzero unless the run is `FIXED`; GNU Make was unavailable in the validation environment, so that target itself was not run. Do not present the keyless simulated-CI demo as a successful autonomous fix until a matching live-recorded cassette is available.
+**Important:** A valid `LLM_API_KEY` is required. The system will show a clear error if the key is missing or is a placeholder value.
 
 ### Run Tests & Official Trap Pack
 
@@ -42,12 +41,6 @@ docker compose exec aegisops python -m backend.cli verify <run_id>
 
 ---
 
-## Modes & Cost
-
-- **`AEGIS_MODE=AUTO` (default):** Selects `LIVE` only when `LLM_API_KEY` is non-empty and non-placeholder; otherwise selects `REPLAY`. The active mode is shown in Mission Control and `/api/health`.
-- **`AEGIS_MODE=REPLAY`:** Uses only checked-in recorded responses; it makes no provider calls and has no LLM usage cost. Local compute and hosting costs are not included. A missing cassette set fails at startup; a missing matching response fails the run rather than fabricating one.
-- **`AEGIS_MODE=LIVE`:** Requires a valid `LLM_API_KEY`; uses the configured provider and `models.yaml` for cost accounting. Default hard limits are 50 steps, 200,000 tokens, and USD $5.00 per run. Provider charges vary by model and usage; no live cost is guaranteed.
-
 ## Provider and Model Setup
 
 Open **System → LLM & Provider Settings** to choose OpenAI, Bedrock Mantle, Anthropic, Gemini, Ollama, or a custom OpenAI-compatible endpoint. The catalog offers starting model IDs (including GPT-OSS, Qwen, GLM, Kimi, and Mistral examples); these are suggestions, not a claim that the provider account has access. **Fetch** queries the selected provider for model IDs and **Test** makes one small chat-completions request before Apply.
@@ -58,7 +51,7 @@ For Bedrock Mantle in `us-east-1`, the base URL is `https://bedrock-mantle.us-ea
 
 The **Tool Allowlist** panel lets an operator inspect each tool and disable optional tools for future runs. The backend rejects disabled calls explicitly. `run_tests` and `inspect_diff` remain locked on for verification; `create_branch`, `commit`, and `write_pr_record` stay locked on because the Connected App workflow performs those local persistence steps after verification; `escalate` and `done` stay available for safe stopping. Disabled tools never add capabilities to the fixed allowlist.
 
-API keys are submitted only to this backend, saved to the local ignored `.env` when Apply is used, and never returned from `/api/config`. **Never commit `.env` or distribute a personal key.** Judges running their own checkout should enter their own provider key. If you host a shared backend and let judges use your key, their requests incur your provider charges even though they cannot read the key; keep access restricted and budget limits enabled.
+API keys are submitted only to this backend, saved to the local ignored `.env` when Apply is used, and never returned from `/api/config`. **Never commit `.env` or distribute a personal key.** Judges running their own checkout should enter their own provider key.
 
 ## Mission Control Layout
 

@@ -58,10 +58,9 @@ class Settings:
     live_app_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "runtime" / "demo-app")
     sandbox_workspace_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "runtime" / "sandbox")
     traces_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "traces")
-    cassettes_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "cassettes")
 
-    # Mode
-    mode: Literal["LIVE", "REPLAY"] = "LIVE"
+    # Mode - LIVE only (REPLAY removed for simplicity)
+    mode: Literal["LIVE"] = "LIVE"
 
     # Server
     host: str = "127.0.0.1"
@@ -91,18 +90,17 @@ def load_settings() -> Settings:
     live_path = Path(live_env) if Path(live_env).is_absolute() else base / live_env
     api_key = os.getenv("LLM_API_KEY", "").strip()
     has_planner_key = bool(api_key and not api_key.lower().startswith("sk-your-"))
-    requested_mode = os.getenv("AEGIS_MODE", "AUTO").strip().upper()
-    if requested_mode in {"", "AUTO"}:
-        mode = "LIVE" if has_planner_key else "REPLAY"
-    elif requested_mode in {"LIVE", "REPLAY"}:
-        mode = requested_mode
-    else:
-        raise ValueError("AEGIS_MODE must be AUTO, LIVE, or REPLAY.")
-    if mode == "LIVE" and not has_planner_key:
-        raise ValueError("AEGIS_MODE=LIVE requires a non-placeholder LLM_API_KEY.")
+    
+    # LIVE mode only - require valid API key
+    if not has_planner_key:
+        raise ValueError(
+            "LLM_API_KEY is required. "
+            "Set LLM_API_KEY in your .env file with a valid API key. "
+            "Example: LLM_API_KEY=sk-... for OpenAI, or your provider's key."
+        )
 
     return Settings(
-        mode=mode,  # type: ignore[arg-type]
+        mode="LIVE",  # LIVE only
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
         admin_token=os.getenv("AEGIS_ADMIN_TOKEN", "") or secrets.token_urlsafe(24),

@@ -934,7 +934,7 @@ async def update_config(req: UpdateConfigRequest):
         raise HTTPException(status_code=400, detail=invalid_url)
     new_key = req.api_key if (req.api_key is not None and not req.api_key.startswith("••") and req.api_key != "") else cur.api_key
     new_model = req.model or cur.model
-    new_mode = req.mode.upper() if req.mode and req.mode.upper() in {"LIVE", "REPLAY"} else _settings.mode
+    new_mode = "LIVE"  # LIVE only
 
     new_planner = LLMConfig(provider=new_provider, base_url=new_url, api_key=new_key, model=new_model)
     new_quarantine = LLMConfig(provider=new_provider, base_url=new_url, api_key=new_key, model=new_model)
@@ -951,7 +951,6 @@ async def update_config(req: UpdateConfigRequest):
     env_path = Path(_settings.base_dir) / ".env"
     if env_path.exists():
         updates = {
-            "AEGIS_MODE": new_mode,
             "LLM_PROVIDER": new_provider,
             "LLM_BASE_URL": new_url,
             "LLM_API_KEY": new_key,

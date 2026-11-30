@@ -18,7 +18,6 @@ services:
     volumes:
       # Data volumes only (runtime state, not source code)
       - ./traces:/app/traces
-      - ./cassettes:/app/cassettes:ro
       # Shared workspace for connected repos and sandbox test runs
       - aegis-sandbox:/sandbox
       # Docker socket for sandbox container management

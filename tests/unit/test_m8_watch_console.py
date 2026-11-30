@@ -18,7 +18,7 @@ class TestSecurityAdminToken:
     def test_config_and_fetch_require_admin_token(self):
         client = TestClient(app)
         # Without token -> 401
-        r1 = client.post("/api/config", json={"mode": "REPLAY"})
+        r1 = client.post("/api/config", json={"provider": "openai"})
         assert r1.status_code == 401
         r2 = client.post("/api/models/fetch", json={"provider": "openai", "base_url": "https://api.openai.com/v1", "api_key": ""})
         assert r2.status_code == 401
@@ -31,7 +31,7 @@ class TestTierAWatchMode:
         empty_repo = tmp_path / "node_app"
         empty_repo.mkdir()
         (empty_repo / "package.json").write_text("{}", encoding="utf-8")
-        with pytest.raises(ValueError, match="Refusing watch"):
+        with pytest.raises(ValueError, match="UNSUPPORTED_REPO|Refusing watch"):
             load_repo_config(empty_repo)
 
     def test_loop_protection_ignores_aegis_fix_branch_and_dedupes_sha(self, tmp_path):

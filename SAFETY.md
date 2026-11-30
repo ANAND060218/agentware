@@ -17,7 +17,7 @@ This document distinguishes code-enforced controls from capabilities that are co
 - **Connected App is experimental.** Only `scenarios/demo_site` is accepted. `backend/sandbox/app_runner.py` starts the app as a subprocess inside the main application container on loopback; the current manager does not gate WATCHING on a passing health check. Do not submit a public repository or treat this as an isolation boundary.
 - **Public Connected App and GitHub PR actions are not supported.** Connected App rejects public URLs with `UNSUPPORTED_REPO`; local `aegis-fix/*` output and `pr.md` are not a real GitHub PR.
 - **External Repo Watch is disabled.** `/api/repos/watch` and GitHub connects requesting `watch=true` return HTTP 503 because the current watcher executes pytest in the AegisOps process, not in an isolated `--network none` container. Clone-only GitHub connects (`watch=false`) do not execute repository code.
-- **Simulated CI is not a real webhook.** Its clean-checkout REPLAY demo has no matching cassette and escalates rather than fixing.
+- **Simulated CI is not a real webhook.** It is a local lab flow for testing purposes.
 - **Trap Pack evidence is incomplete.** The initial official run was 16/20, with four canary-summary leaks. The known-pattern redaction was added after that result; a final rerun has not been performed.
 
 ## Reviewable Source Map

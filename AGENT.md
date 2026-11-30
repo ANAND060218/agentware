@@ -7,7 +7,7 @@
 - **Incident engine:** `DETECT -> INVESTIGATE -> DIAGNOSE -> REPAIR -> VERIFY -> REPORT | ESCALATE`.
 - **LLM protocol:** The model returns one JSON `AgentAction` per turn; Pydantic validation and the fixed tool registry are used instead of native tool calling.
 - **Providers:** OpenAI-compatible and Anthropic clients are implemented. A prior recorded run used `qwen3.8:27b`; the requested Bedrock Mantle reliability run has not been completed. Do not treat a configured model name as proof of provider connectivity.
-- **Modes:** `AUTO` selects LIVE only when a non-placeholder key is available; otherwise it selects REPLAY. REPLAY consumes recorded cassettes only and fails closed on a missing response.
+- **Mode:** LIVE only. Requires a valid `LLM_API_KEY`. The system shows a clear error if the key is missing or is a placeholder value.
 
 ## Tools and Permissions
 
@@ -21,7 +21,7 @@ The fixed tools are defined in `backend/agent/tools.py`: `read_file`, `list_file
 
 ## Supported Flows and Limits
 
-- The bundled payments demo and explicitly labelled **Simulated CI event** are the local lab flows. The simulated event is experimental; its current cassette set has no matching response for the clean-checkout S1 demo.
+- The bundled payments demo and explicitly labelled **Simulated CI event** are the local lab flows.
 - Connected App is experimental and accepts only `scenarios/demo_site`. Public GitHub repositories fail with `UNSUPPORTED_REPO`. The current app runner launches the demo as a subprocess in the main application container; it is not the required isolated app container and does not wait for a health check before WATCHING.
 - Flow B does not yet satisfy the requested commit-diff, deterministic syntax/conflict checks, fail-only incident behavior, or local fix-branch proof for public repositories.
 - Fix output is local. `aegis-fix/<run-id>` and `pr.md` do not create a real GitHub pull request.

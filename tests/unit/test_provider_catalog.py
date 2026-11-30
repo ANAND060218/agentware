@@ -206,7 +206,7 @@ def test_tool_settings_only_disable_optional_tools_and_persist_locally(monkeypat
         admin_token="tools-admin",
         disabled_tools=frozenset(),
     )
-    (tmp_path / ".env").write_text("AEGIS_MODE=REPLAY\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("LLM_API_KEY=test-key\n", encoding="utf-8")
     monkeypatch.setattr(routes, "_settings", isolated)
     monkeypatch.setattr(routes._connected_app, "settings", isolated)
     client = TestClient(app)

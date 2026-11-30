@@ -41,7 +41,7 @@ class LLMResponse:
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: int = 0
-    request_hash: str = ""  # for cassette keying
+    request_hash: str = ""  # for request deduplication
 
 
 # ── Abstract base ───────────────────────────────────────────────────
@@ -81,7 +81,7 @@ class BaseLLMClient(abc.ABC):
 
     @staticmethod
     def compute_request_hash(messages: list[Message], model: str, temperature: float) -> str:
-        """Deterministic hash for cassette keying."""
+        """Deterministic hash for request deduplication."""
         payload = json.dumps(
             {
                 "model": model,
@@ -97,7 +97,7 @@ class BaseLLMClient(abc.ABC):
 
     @staticmethod
     def compute_prompt_hash(messages: list[Message], temperature: float) -> str:
-        """Model-agnostic deterministic hash for REPLAY across different .env models."""
+        """Model-agnostic deterministic hash for request identification."""
         payload = json.dumps(
             {
                 "temperature": temperature,

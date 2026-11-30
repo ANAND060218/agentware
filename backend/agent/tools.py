@@ -504,7 +504,10 @@ class AgentToolkit:
         if self.sandbox_runner is None:
             from backend.sandbox.runner import SandboxRunner
 
-            self.sandbox_runner = SandboxRunner(mode="docker")
+            # Use subprocess mode when running inside a container (Docker-in-Docker issues)
+            import os
+            mode = "subprocess" if os.path.exists("/.dockerenv") else "docker"
+            self.sandbox_runner = SandboxRunner(mode=mode)
 
         # Regression tests are new files created by the agent; they are not in
         # the pristine snapshot, so the pristine overlay must be skipped for
