@@ -34,9 +34,13 @@ import {
   Server,
 } from "lucide-react";
 import { AgentAvatar, AvatarState } from "./components/AgentAvatar";
+import { API_BASE } from "./config";
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 const DEFAULT_ADMIN_TOKEN = "aegis-local-admin";
+
+// Helper for API URLs - uses API_BASE for Vercel deployment
+const api = (path: string) => `${API_BASE}${path}`;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -632,11 +636,11 @@ export default function App() {
 
   // Boot — load health + config + models
   useEffect(() => {
-    fetch("/api/health")
+    fetch(api("/api/health"))
       .then((r) => r.json())
       .then((d) => setHealth({ mode: d.mode || "LIVE", sandbox: d.sandbox || "docker" }))
       .catch(() => {});
-    fetch("/api/config")
+    fetch(api("/api/config"))
       .then((r) => r.json())
       .then((c: AgentConfig) => {
         setAgentConfig(c);
@@ -645,18 +649,18 @@ export default function App() {
         setCfgModel(c.model);
       })
       .catch(() => {});
-    fetch("/api/models")
+    fetch(api("/api/)models")
       .then((r) => r.json())
       .then((m: ModelsResponse) => {
         setAvailModels(m);
         if (m.models?.length) setCfgFetchedModels(m.models);
       })
       .catch(() => {});
-    fetch("/api/providers")
+    fetch(api("/api/)providers")
       .then((r) => r.json())
       .then((d) => setProviderCatalog(d.providers || []))
       .catch(() => {});
-    fetch("/api/app/status").then((r) => r.json()).then(setAppStatus).catch(() => {});
+    fetch(api("/api/)app/status").then((r) => r.json()).then(setAppStatus).catch(() => {});
     const t = setTimeout(() => setBooting(false), 1200);
     return () => clearTimeout(t);
   }, []);
@@ -666,7 +670,7 @@ export default function App() {
     if (!appStatus || appStatus.stage === "IDLE" || appStatus.stage === "ERROR") return;
     const interval = setInterval(async () => {
       try {
-        const res = await fetch("/api/app/status");
+        const res = await fetch(api("/api/)app/status");
         const status = await res.json();
         if (!res.ok) throw new Error(status.detail || "Connected App status unavailable");
         setAppStatus(status);
@@ -684,7 +688,7 @@ export default function App() {
   useEffect(() => {
     const interval = setInterval(async () => {
       try {
-        const res = await fetch("/api/runs");
+        const res = await fetch(api("/api/)runs");
         const runs = await res.json() as Array<{ run_id: string; status: string; scenario: string; created_at?: string }>;
         if (!res.ok) return;
         
@@ -736,7 +740,7 @@ export default function App() {
   const handleFetchModels = async () => {
     setCfgStatus("Fetching models...");
     try {
-      const res = await fetch("/api/models/fetch", {
+      const res = await fetch(api("/api/)models/fetch", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({ provider: cfgProvider, base_url: cfgBaseUrl, api_key: cfgApiKey }),
@@ -769,7 +773,7 @@ export default function App() {
   const handleTestProvider = async () => {
     setCfgStatus("Testing provider...");
     try {
-      const res = await fetch("/api/models/test", {
+      const res = await fetch(api("/api/)models/test", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({
@@ -814,7 +818,7 @@ export default function App() {
         }),
       });
       setAgentConfig(updated);
-      const mRes = await fetch("/api/models");
+      const mRes = await fetch(api("/api/)models");
       if (mRes.ok) setAvailModels(await mRes.json());
       setCfgApiKey("");
       setCfgStatus("Applied ✓");
@@ -839,7 +843,7 @@ export default function App() {
     setToolSaving(true);
     setToolStatus(null);
     try {
-      const res = await fetch("/api/tools/config", {
+      const res = await fetch(api("/api/)tools/config", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({ disabled_tools: Array.from(disabled) }),
@@ -876,7 +880,7 @@ export default function App() {
   const handleConnectApp = async () => {
     setAppConnecting(true);
     try {
-      const res = await fetch("/api/app/connect", {
+      const res = await fetch(api("/api/)app/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({ source: appSource }),
@@ -908,7 +912,7 @@ export default function App() {
   const handleDisconnectApp = async () => {
     setAppConnecting(true);
     try {
-      const res = await fetch("/api/app/stop", {
+      const res = await fetch(api("/api/)app/stop", {
         method: "POST",
         headers: { "X-Admin-Token": adminToken },
       });
@@ -935,7 +939,7 @@ export default function App() {
   const handleCheckApp = async () => {
     setAppConnecting(true);
     try {
-      const res = await fetch("/api/app/check", {
+      const res = await fetch(api("/api/)app/check", {
         method: "POST",
         headers: { "X-Admin-Token": adminToken },
       });
@@ -952,12 +956,12 @@ export default function App() {
 
   const handleTriggerBug = async (bugId: number) => {
     try {
-      const trigger = await fetch(`/api/app/trigger-bug/${bugId}`, { method: "POST" });
+      const trigger = await fetch(api(`/api/)app/trigger-bug/${bugId}`, { method: "POST" });
       const triggerResult = await trigger.json();
       if (!trigger.ok) {
         throw new Error(apiErrorMessage(triggerResult) ?? `Bug trigger failed (HTTP ${trigger.status})`);
       }
-      const res = await fetch("/api/app/status");
+      const res = await fetch(api("/api/)app/status");
       const d = await res.json();
       if (!res.ok) {
         throw new Error(apiErrorMessage(d) ?? `Could not refresh Connected App status (HTTP ${res.status})`);
@@ -983,7 +987,7 @@ export default function App() {
     if (!consoleInput.trim()) return;
     const rid = activeRunId || "none";
     try {
-      const res = await fetch(`/api/runs/${rid}/console`, {
+      const res = await fetch(api(`/api/)runs/${rid}/console`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({ command: consoleInput }),
@@ -1020,7 +1024,7 @@ export default function App() {
       const abortController = new AbortController();
       pollAbortRef.current = abortController;
       try {
-        const res = await fetch(`/api/runs/${activeRunId}`, { signal: abortController.signal });
+        const res = await fetch(api(`/api/)runs/${activeRunId}`, { signal: abortController.signal });
         if (stopped || pollStoppedRef.current) return;
         if (!res.ok) {
           setConnectionLost(true);
@@ -1039,7 +1043,7 @@ export default function App() {
             clearInterval(interval);
             pollIntervalRef.current = null;
             setActiveTab("report");
-            const ar = await fetch(`/api/runs/${activeRunId}/audit`);
+            const ar = await fetch(api(`/api/)runs/${activeRunId}/audit`);
             if (ar.ok) {
               const ad = await ar.json();
               setChainIntact(ad.chain_intact);
@@ -1285,7 +1289,7 @@ export default function App() {
   const downloadPatch = async () => {
     if (!activeRunId) return;
     try {
-      const response = await fetch(`/api/runs/${activeRunId}/patch`, {
+      const response = await fetch(api(`/api/)runs/${activeRunId}/patch`, {
         headers: { "X-Admin-Token": adminToken },
       });
       if (!response.ok) {
@@ -2392,7 +2396,7 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                         onClick={async () => {
                           if (!confirm("Reset system? This clears all runs and activity. API keys and config are preserved.")) return;
                           try {
-                            const res = await fetch("/api/reset", {
+                            const res = await fetch(api("/api/)reset", {
                               method: "POST",
                               headers: { "X-Admin-Token": adminToken }
                             });
