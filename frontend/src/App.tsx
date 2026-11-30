@@ -35,6 +35,9 @@ import {
 } from "lucide-react";
 import { AgentAvatar, AvatarState } from "./components/AgentAvatar";
 
+// ─── Constants ─────────────────────────────────────────────────────────────────
+const DEFAULT_ADMIN_TOKEN = "aegis-local-admin";
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface AuditEvent {
@@ -596,7 +599,7 @@ export default function App() {
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const [toolSaving, setToolSaving] = useState(false);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
-  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "");
+  const [adminToken, setAdminToken] = useState(() => localStorage.getItem("aegis_admin_token") || DEFAULT_ADMIN_TOKEN);
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
   const [appSource, setAppSource] = useState("scenarios/demo_site");
@@ -727,7 +730,7 @@ export default function App() {
 
   const handleAdminTokenChange = (val: string) => {
     setAdminToken(val);
-    sessionStorage.setItem("aegis_admin_token", val);
+    localStorage.setItem("aegis_admin_token", val);
   };
 
   const handleFetchModels = async () => {
