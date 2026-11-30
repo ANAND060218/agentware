@@ -27,6 +27,14 @@ logging.basicConfig(
 
 logger = logging.getLogger("aegisops.main")
 settings = load_settings()
+
+# Log admin token on startup (if auto-generated)
+if settings.admin_token:
+    logger.info("=" * 60)
+    logger.info("AEGIS ADMIN TOKEN (save this - shown once on startup):")
+    logger.info(f"  {settings.admin_token}")
+    logger.info("=" * 60)
+
 live_app_manager: DemoAppManager | None = None
 
 

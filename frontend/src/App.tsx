@@ -598,7 +598,7 @@ export default function App() {
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const [toolSaving, setToolSaving] = useState(false);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
-  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "aegis-local-admin");
+  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem("aegis_admin_token") || "");
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleMsg, setConsoleMsg] = useState<string | null>(null);
   const [appSource, setAppSource] = useState("scenarios/demo_site");
