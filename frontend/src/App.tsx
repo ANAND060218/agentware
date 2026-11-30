@@ -2286,6 +2286,9 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                           placeholder="Admin Token (X-Admin-Token)"
                           className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
                         />
+                        <div className="text-[9px] text-slate-500">
+                          Check server logs or set AEGIS_ADMIN_TOKEN in .env
+                        </div>
 
                         <input
                           type="text"

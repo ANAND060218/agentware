@@ -4,9 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:${PORT:-8000}:8000"
-      - "127.0.0.1:8081:8081"
-      - "127.0.0.1:8001:8001"
+      - "${PORT:-8000}:8000"
+      - "8081:8081"
+      - "8001:8001"
     env_file:
       - .env
     environment:
