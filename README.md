@@ -3,6 +3,8 @@
 **An autonomous incident responder you can walk away from.**  
 *Agentware 2026 — Track 5: Developer Workflow*
 
+🌐 **Live Demo:** http://32.199.39.45:8000
+
 AegisOps is a hackathon prototype for the bundled FastAPI `payments` service. It can receive log incidents and explicitly simulated CI events, quarantine untrusted text, and attempt a scoped repair. Docker test isolation is conditional on a Docker CLI/daemon being available; the current app image uses the visibly flagged `WEAK` subprocess fallback. A local `aegis-fix/<run-id>` branch and `pr.md` are not a real GitHub pull request.
 
 ---
