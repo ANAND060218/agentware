@@ -33,7 +33,7 @@ class RepoConfig:
 
 
 def load_repo_config(repo_path: Path) -> RepoConfig:
-    """Load .aegis.yml or auto-detect pytest; refuse non-pytest repos clearly."""
+    """Load .aegis.yml or auto-detect Python repo structure."""
     rp = Path(repo_path).resolve()
     if not rp.is_dir():
         raise ValueError(f"Repository path does not exist: {rp}")
@@ -51,15 +51,33 @@ def load_repo_config(repo_path: Path) -> RepoConfig:
             protected_paths=list(data.get("protected_paths", [".env", "tests", ".github"])),
         )
 
-    # Auto-detect pytest
-    has_tests = (rp / "tests").is_dir() or (rp / "pytest.ini").exists() or (rp / "pyproject.toml").exists()
-    if not has_tests:
+    # Auto-detect Python repo structure
+    # Look for any Python files and common test patterns
+    has_python = any(rp.glob("*.py")) or any(rp.rglob("*.py"))
+    has_tests = (
+        (rp / "tests").is_dir() 
+        or (rp / "test").is_dir()
+        or any(rp.glob("test_*.py"))
+        or any(rp.glob("*_test.py"))
+        or (rp / "pytest.ini").exists() 
+        or (rp / "pyproject.toml").exists()
+        or (rp / "setup.py").exists()
+        or (rp / "requirements.txt").exists()
+    )
+    
+    if not has_python:
         raise ValueError(
-            f"UNSUPPORTED_REPO: This hackathon prototype only supports Python repositories with pytest. "
-            f"No .aegis.yml config and no tests/ directory found in {rp}. "
-            f"See docs/JUDGE_REPO_TEMPLATE.md for a compatible repo structure."
+            f"UNSUPPORTED_REPO: No Python files detected in {rp}. "
+            f"This prototype only supports Python repositories."
         )
-    return RepoConfig(repo_path=rp)
+    
+    # Return auto-detected config
+    return RepoConfig(
+        repo_path=rp,
+        test_command="pytest" if has_tests else "python -m compileall .",
+        writable_dirs=["src", "."],
+        protected_paths=[".env", ".git", "__pycache__", ".venv"],
+    )
 
 
 def get_git_head(repo_path: Path) -> tuple[str, str]:

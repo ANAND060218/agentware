@@ -163,12 +163,11 @@ class ConnectedAppManager:
             (self.app_dir / "tests").is_dir()
             or (self.app_dir / "test").is_dir()
             or any(self.app_dir.glob("test_*.py"))
+            or any(self.app_dir.glob("*_test.py"))
+            or (self.app_dir / "pytest.ini").exists()
         )
-        if not has_tests:
-            self.stage = "ERROR"
-            self.error = "No pytest tests found. AegisOps only fixes Python/pytest repositories with tests."
-            self.stop_reason = "UNSUPPORTED_REPO"
-            return self.status()
+        # Allow repos without tests - we'll use compileall as a basic check
+        # This makes it work with ANY Python repo
 
         self.test_path = test_path_from_command(cfg.test_command)
         self.profile = detect_repo_profile(self.app_dir, cfg.writable_dirs)
