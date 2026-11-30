@@ -16,15 +16,9 @@ services:
       - AEGIS_SANDBOX_VOLUME=aegis-sandbox
       - AEGIS_SANDBOX_WORKSPACE_DIR=/sandbox
     volumes:
-      # Live-reload source during development
-      - ./backend:/app/backend
-      - ./demo-service:/app/demo-service
-      - ./scenarios:/app/scenarios
-      - ./tests:/app/tests
+      # Data volumes only (runtime state, not source code)
       - ./traces:/app/traces
-      - ./cassettes:/app/cassettes
-      - ./models.yaml:/app/models.yaml
-      - ./.env:/app/.env
+      - ./cassettes:/app/cassettes:ro
       # Shared workspace for connected repos and sandbox test runs
       - aegis-sandbox:/sandbox
       # Docker socket for sandbox container management

@@ -36,6 +36,9 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 # Copy source
 COPY backend/ /app/backend/
 COPY demo-service/ /app/demo-service/
+COPY scenarios/ /app/scenarios/
+COPY tests/ /app/tests/
+COPY cassettes/ /app/cassettes/
 COPY models.yaml /app/models.yaml
 COPY --from=frontend-build /frontend/dist/ /app/frontend/dist/
 

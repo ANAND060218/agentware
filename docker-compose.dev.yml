@@ -1,0 +1,15 @@
+# Development override: live-reload source mounts
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  aegisops:
+    volumes:
+      # Live-reload source during development
+      - ./backend:/app/backend
+      - ./demo-service:/app/demo-service
+      - ./scenarios:/app/scenarios
+      - ./tests:/app/tests
+      - ./models.yaml:/app/models.yaml
+      - ./.env:/app/.env
+      # Writable cassettes for recording
+      - ./cassettes:/app/cassettes
