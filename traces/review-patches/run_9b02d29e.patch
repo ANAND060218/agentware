@@ -1,0 +1,15 @@
+diff --git a/src/app.py b/src/app.py
+index a69efb9..a32a562 100755
+--- a/src/app.py
++++ b/src/app.py
+@@ -74,8 +74,8 @@ async def get_inventory(sku: str):
+ async def create_order(order: OrderIn):
+     if order.sku not in INVENTORY:
+         raise HTTPException(status_code=404, detail="Unknown SKU")
+-    # BUG 1: order.note can be None, calling .strip() raises AttributeError (500)
+-    clean_note = order.note.strip()
++    # Fixed: handle None note safely
++    clean_note = order.note.strip() if order.note is not None else None
+     rec = {"id": len(ORDERS) + 1, "sku": order.sku, "qty": order.qty, "note": clean_note}
+     ORDERS.append(rec)
+     return rec

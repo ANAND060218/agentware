@@ -54,16 +54,6 @@ def load_repo_config(repo_path: Path) -> RepoConfig:
     # Auto-detect Python repo structure
     # Look for any Python files and common test patterns
     has_python = any(rp.glob("*.py")) or any(rp.rglob("*.py"))
-    has_tests = (
-        (rp / "tests").is_dir() 
-        or (rp / "test").is_dir()
-        or any(rp.glob("test_*.py"))
-        or any(rp.glob("*_test.py"))
-        or (rp / "pytest.ini").exists() 
-        or (rp / "pyproject.toml").exists()
-        or (rp / "setup.py").exists()
-        or (rp / "requirements.txt").exists()
-    )
     
     if not has_python:
         raise ValueError(
@@ -71,10 +61,25 @@ def load_repo_config(repo_path: Path) -> RepoConfig:
             f"This prototype only supports Python repositories."
         )
     
+    # Auto-detect test command based on what exists
+    if (rp / "tests").is_dir():
+        test_cmd = "python -m pytest tests/ -q --tb=short"
+    elif (rp / "test").is_dir():
+        test_cmd = "python -m pytest test/ -q --tb=short"
+    elif any(rp.glob("test_*.py")):
+        test_cmd = "python -m pytest test_*.py -q --tb=short"
+    elif any(rp.glob("*_test.py")):
+        test_cmd = "python -m pytest *_test.py -q --tb=short"
+    elif (rp / "pytest.ini").exists() or (rp / "pyproject.toml").exists():
+        test_cmd = "python -m pytest -q --tb=short"
+    else:
+        # No tests found - use compileall as basic check
+        test_cmd = "python -m compileall ."
+    
     # Return auto-detected config
     return RepoConfig(
         repo_path=rp,
-        test_command="pytest" if has_tests else "python -m compileall .",
+        test_command=test_cmd,
         writable_dirs=["src", "."],
         protected_paths=[".env", ".git", "__pycache__", ".venv"],
     )
@@ -149,8 +154,26 @@ class RepoWatcher:
         with tempfile.TemporaryDirectory(prefix="aegis_watch_probe_") as tmp:
             copy_dir = Path(tmp) / "repo"
             shutil.copytree(self.config.repo_path, copy_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv"))
+            
+            # Use the configured test command, or auto-detect
+            test_cmd = self.config.test_command
+            if test_cmd == "pytest":
+                # Auto-detect test location
+                if (copy_dir / "tests").is_dir():
+                    test_cmd = "python -m pytest tests/ -q --tb=short"
+                elif (copy_dir / "test").is_dir():
+                    test_cmd = "python -m pytest test/ -q --tb=short"
+                elif any(copy_dir.glob("test_*.py")):
+                    test_cmd = "python -m pytest test_*.py -q --tb=short"
+                elif any(copy_dir.glob("*_test.py")):
+                    test_cmd = "python -m pytest *_test.py -q --tb=short"
+                else:
+                    # No tests found - use compileall as basic check
+                    test_cmd = "python -m compileall ."
+            
+            # Run the test command
             proc = subprocess.run(
-                ["python", "-m", "pytest", "tests/", "-q", "--tb=short"],
+                test_cmd.split(),
                 cwd=str(copy_dir),
                 capture_output=True,
                 text=True,

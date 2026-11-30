@@ -20,7 +20,7 @@ def test_health():
 def test_catalog():
     r = client.get("/catalog")
     assert r.status_code == 200
-    assert len(r.json()["items"]) == 3
+    assert len(r.json()["items"]) == 6
 
 
 def test_inventory_known():

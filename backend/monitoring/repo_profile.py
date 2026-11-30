@@ -96,6 +96,10 @@ def extract_failing_test(output: str) -> str | None:
 
 def test_path_from_command(command: str) -> str:
     """Translate a pytest command into the path argument used by the sandbox."""
+    # Handle compileall command (no tests)
+    if "compileall" in command:
+        return "."  # Run compileall on entire directory
+    
     parts = command.split()
     for token in parts[1:]:
         if token.startswith("-"):

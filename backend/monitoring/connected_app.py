@@ -274,6 +274,8 @@ class ConnectedAppManager:
                 scenario=f"repo:{self.app_dir.name}",
                 mode=self.settings.mode,
             )
+            # Push alert immediately so UI shows "Open run" button
+            self.push_alert("DETECT", flow, f"Incident detected: {reason[:100]}", run_id=run_id)
             self.controller.emit(
                 run_id=run_id,
                 event_type="incident_created",
@@ -314,11 +316,14 @@ class ConnectedAppManager:
 
     async def _on_runtime_error(self, lines: list[str]) -> None:
         """Flow A trigger: runtime traceback / 500 detected in live app logs."""
+        logger.info("_on_runtime_error called with %d lines", len(lines))
         now = time.time()
         if now < self._cooldown_until:
+            logger.info("_on_runtime_error: in cooldown, skipping")
             return
         self._cooldown_until = now + 20.0
         snippet = "\n".join(lines[-20:])
+        logger.info("_on_runtime_error: triggering Flow A with snippet: %s", snippet[:200])
         asyncio.create_task(
             self._trigger_run(self.last_sha, snippet, flow="FLOW_A", reason="runtime traceback")
         )

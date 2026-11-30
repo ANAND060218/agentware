@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,13 @@ from backend.config import load_settings
 from backend.monitoring.demo_app import DemoAppManager
 from backend.monitoring.watcher import LogWatcher
 from backend.sandbox.runner import SandboxRunner
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)]
+)
 
 logger = logging.getLogger("aegisops.main")
 settings = load_settings()

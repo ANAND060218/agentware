@@ -1,0 +1,10 @@
+# AegisOps Repository Configuration
+test_command: "python -m pytest tests/ -q --tb=short"
+writable_dirs:
+  - src
+  - app
+protected_paths:
+  - .env
+  - .git
+  - __pycache__
+  - .venv

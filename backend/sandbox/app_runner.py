@@ -117,6 +117,7 @@ class ConnectedAppRunner:
         """Stream stdout/stderr lines and forward tracebacks / 500s to LogWatcher."""
         assert self.process and self.process.stdout
         buffer: list[str] = []
+        logger.info("ConnectedAppRunner: Started tailing output")
         while True:
             line_bytes = await self.process.stdout.readline()
             if not line_bytes:
@@ -126,9 +127,14 @@ class ConnectedAppRunner:
             if len(self.recent_logs) > 200:
                 self.recent_logs.pop(0)
 
+            # Log all lines for debugging
+            logger.debug("App log: %s", line[:200])
+
             if any(tok in line for tok in ("Traceback", "Error:", "Exception", "500 Internal Server Error", "ERROR")):
+                logger.info("ConnectedAppRunner: Detected error in log: %s", line[:200])
                 buffer.append(line)
                 if self.on_error_line is not None and len(buffer) >= 1:
+                    logger.info("ConnectedAppRunner: Calling on_error_line callback")
                     await self.on_error_line(list(buffer))
                     buffer.clear()
 

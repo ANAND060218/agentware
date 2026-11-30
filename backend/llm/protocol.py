@@ -100,6 +100,9 @@ _ACTION_ARG_ALIASES: dict[ActionType, dict[str, str]] = {
     ActionType.WRITE_REGRESSION_TEST: {
         "path": "filename",
         "test_code": "content",
+        "test_name": "filename",
+        "test_content": "content",
+        "name": "filename",
     },
     ActionType.CREATE_BRANCH: {
         "branch": "branch_name",
@@ -222,6 +225,25 @@ class JSONActionProtocol:
         return None
 
     @staticmethod
+    def repair_json(json_str: str) -> str | None:
+        """Attempt to repair common JSON syntax errors."""
+        # Fix missing commas between properties
+        # Pattern: "value"\s*"key" (missing comma between properties)
+        repaired = re.sub(r'("\s*)\n?\s*"', r'\1,\n"', json_str)
+        
+        # Fix trailing commas before closing brace
+        repaired = re.sub(r',(\s*})', r'\1', repaired)
+        
+        # Fix missing quotes around keys (common model error)
+        # Pattern: {key: (unquoted key)
+        repaired = re.sub(r'\{(\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*):', r'{\1"\2"\3:', repaired)
+        
+        # Fix single quotes (replace with double quotes)
+        repaired = re.sub(r"'", r'"', repaired)
+        
+        return repaired if repaired != json_str else None
+
+    @staticmethod
     def parse(raw_output: str) -> tuple[AgentAction | None, str | None]:
         """Parse model output into AgentAction.
 
@@ -234,7 +256,16 @@ class JSONActionProtocol:
         try:
             data = json.loads(json_str)
         except json.JSONDecodeError as exc:
-            return None, f"Invalid JSON: {exc}"
+            # Try to repair common JSON errors
+            repaired = JSONActionProtocol.repair_json(json_str)
+            if repaired:
+                try:
+                    data = json.loads(repaired)
+                    logger.info("JSON repair succeeded")
+                except json.JSONDecodeError:
+                    return None, f"Invalid JSON: {exc}"
+            else:
+                return None, f"Invalid JSON: {exc}"
 
         if not isinstance(data, dict):
             return None, "Action must be a JSON object."

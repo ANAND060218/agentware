@@ -1,0 +1,13 @@
+diff --git a/src/payments.py b/src/payments.py
+index 1a10a4b..ed75d2f 100755
+--- a/src/payments.py
++++ b/src/payments.py
+@@ -77,7 +77,7 @@ async def create_payment(payment: PaymentRequest):
+     # ── BUG IS HERE ─────────────────────────────────────────────
+     # payment.description is Optional[str] and defaults to None.
+     # Calling .strip() on None raises AttributeError.
+-    formatted = payment.description.strip().upper()
++    formatted = payment.description.strip().upper() if payment.description else ""
+     # ── END BUG ─────────────────────────────────────────────────
+ 
+     record = {

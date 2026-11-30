@@ -96,12 +96,15 @@ def _git_head(repo: Path) -> tuple[str, str]:
 
 def clone_or_copy_repo(source: str, dest: Path) -> ConnectResult:
     """Shallow-clone a public GitHub repo (or copy bundled demo_site) safely into dest."""
+    import time
     ok, kind = validate_repo_source(source)
     if not ok:
         return ConnectResult(ok=False, source=source, error=kind, stop_reason="UNSUPPORTED_REPO")
 
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
+        # Wait for filesystem to sync
+        time.sleep(0.5)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -127,7 +130,7 @@ def clone_or_copy_repo(source: str, dest: Path) -> ConnectResult:
             ],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=300,
             env=_GIT_ENV,
         )
         if proc.returncode != 0:

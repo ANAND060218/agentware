@@ -680,6 +680,38 @@ export default function App() {
     return () => clearInterval(interval);
   }, [appStatus?.stage]);
 
+  // Auto-discover and activate runs from Connected App (poll every 3s)
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch("/api/runs");
+        const runs = await res.json() as Array<{ run_id: string; status: string; scenario: string; created_at?: string }>;
+        if (!res.ok) return;
+        
+        // Find runs from Connected App (repo:app) that are active or recently completed
+        const connectedRuns = runs.filter(r => r.scenario?.startsWith("repo:"));
+        
+        // Sort by most recent first (if created_at available)
+        connectedRuns.sort((a, b) => {
+          if (a.created_at && b.created_at) {
+            return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          }
+          return 0;
+        });
+        
+        // Auto-activate if no run is currently active and there's a Connected App run
+        // Include RUNNING, PENDING, ESCALATED, COMPLETED, REJECTED (anything from repo:)
+        if (!activeRunId && connectedRuns.length > 0) {
+          const mostRecent = connectedRuns[0];
+          activateRun(mostRecent.run_id);
+        }
+      } catch {
+        // Ignore polling errors
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [activeRunId]);
+
   const handleProviderChange = (prov: string) => {
     setCfgProvider(prov);
     const selected = providerCatalog.find((item) => item.id === prov);
@@ -1307,7 +1339,7 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
     link.download = ".aegis.yml";
     link.click();
     URL.revokeObjectURL(url);
-    notifyAction("success", "Config template downloaded. Add it to your repo root and reconnect.");
+    notifyAction("success", "Config template downloaded. Add it to your repo root, commit, and reconnect.");
   };
 
   const copyDiff = async (diff: string) => {
@@ -1714,11 +1746,16 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
               {appStatus?.error && (
                 <div className="space-y-2">
                   <div className="text-red-400 break-words">{appStatus.error}</div>
-                  {(appStatus.error?.includes(".aegis.yml") || appStatus.error?.includes("UNSUPPORTED_REPO")) && (
+                  {(appStatus.error?.includes(".aegis.yml") || appStatus.error?.includes("UNSUPPORTED_REPO") || appStatus.error?.includes("requirements.txt") || appStatus.error?.includes("pyproject.toml")) && (
                     <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2">
                       <div className="text-[9px] text-amber-300 mb-1.5">
-                        <strong>Hackathon Limitation:</strong> This prototype only supports Python repos with pytest tests.
-                        Download the template to see the required structure, or use the bundled demo below.
+                        <strong>Hackathon Limitation:</strong> This prototype only supports Python repos with:
+                        <ul className="list-disc ml-4 mt-1">
+                          <li>requirements.txt or pyproject.toml</li>
+                          <li>pytest tests in tests/ directory</li>
+                          <li>Under 500 files and 20MB</li>
+                        </ul>
+                        Download the template, add it to your repo, commit, and reconnect.
                       </div>
                       <button
                         onClick={downloadConfigTemplate}

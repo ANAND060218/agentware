@@ -1,6 +1,6 @@
 test_command: pytest tests/
-app_entrypoint: uvicorn src.app:app --host 127.0.0.1 --port 8081
-run_command: uvicorn src.app:app --host 127.0.0.1 --port 8081
+app_entrypoint: uvicorn src.app:app --host 0.0.0.0 --port 8081
+run_command: uvicorn src.app:app --host 0.0.0.0 --port 8081
 health_path: /health
 writable_dirs:
   - src

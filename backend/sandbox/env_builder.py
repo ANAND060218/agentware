@@ -52,6 +52,60 @@ def detect_python_deps(repo_dir: Path) -> tuple[bool, str]:
     return False, ""
 
 
+def auto_create_requirements_txt(repo_dir: Path) -> bool:
+    """Auto-create a minimal requirements.txt for Python repos without one.
+    
+    This allows the GitHub Connected App flow to work with any Python repo,
+    even if it doesn't have a requirements.txt. We detect common imports
+    and create a minimal file.
+    """
+    import re
+    
+    # Common package mappings
+    IMPORT_PATTERNS = {
+        r"^import\s+fastapi|^from\s+fastapi": "fastapi",
+        r"^import\s+flask|^from\s+flask": "flask",
+        r"^import\s+django|^from\s+django": "django",
+        r"^import\s+requests|^from\s+requests": "requests",
+        r"^import\s+httpx|^from\s+httpx": "httpx",
+        r"^import\s+pydantic|^from\s+pydantic": "pydantic",
+        r"^import\s+sqlalchemy|^from\s+sqlalchemy": "sqlalchemy",
+        r"^import\s+uvicorn|^from\s+uvicorn": "uvicorn",
+        r"^import\s+pytest|^from\s+pytest": "pytest",
+        r"^import\s+numpy|^from\s+numpy": "numpy",
+        r"^import\s+pandas|^from\s+pandas": "pandas",
+    }
+    
+    found_packages = set()
+    
+    # Scan Python files for imports
+    for py_file in repo_dir.rglob("*.py"):
+        if ".git" in py_file.parts or "__pycache__" in py_file.parts:
+            continue
+        try:
+            content = py_file.read_text(encoding="utf-8", errors="ignore")
+            for pattern, package in IMPORT_PATTERNS.items():
+                if re.search(pattern, content, re.IGNORECASE | re.MULTILINE):
+                    found_packages.add(package)
+        except Exception:
+            continue
+    
+    # Always include pytest for testing
+    found_packages.add("pytest")
+    found_packages.add("httpx")  # For FastAPI TestClient
+    
+    # Create requirements.txt
+    if found_packages:
+        req_file = repo_dir / "requirements.txt"
+        req_file.write_text("\n".join(sorted(found_packages)) + "\n", encoding="utf-8")
+        return True
+    
+    # Fallback: create a minimal requirements.txt
+    req_file = repo_dir / "requirements.txt"
+    req_file.write_text("pytest\nhttpx\n", encoding="utf-8")
+    return True
+
+
 def _dockerfile(dep_file: str) -> str:
     install = (
         "pip install --no-cache-dir -r requirements.txt"
@@ -98,6 +152,14 @@ def _build_context(repo_dir: Path, dep_file: str) -> bytes:
 def build_app_image(repo_dir: Path, image_tag: str = "aegis-connected-app:latest") -> BuildResult:
     """Build a Docker image for the connected Python repo, or return UNSUPPORTED_REPO."""
     supported, dep_file = detect_python_deps(repo_dir)
+    if not supported:
+        # Try to auto-create requirements.txt from imports
+        if auto_create_requirements_txt(repo_dir):
+            supported, dep_file = detect_python_deps(repo_dir)
+            if supported:
+                # Continue with the auto-created file
+                pass
+        
     if not supported:
         return BuildResult(
             ok=False,

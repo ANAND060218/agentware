@@ -1,0 +1,19 @@
+# AegisOps Repository Configuration
+# Place this file in the root of your Python repository
+
+# Command to run tests (pytest is recommended)
+test_command: "python -m pytest tests/ -q --tb=short"
+
+# Directories the agent is allowed to write to when fixing code
+# Usually this is your main source directory
+writable_dirs:
+  - src
+  - app
+
+# Paths that should never be modified (additional safety)
+protected_paths:
+  - .env
+  - .git
+  - tests
+  - __pycache__
+  - .venv
