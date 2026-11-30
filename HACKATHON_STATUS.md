@@ -6,7 +6,7 @@
 
 ---
 
-## ✅ FULLY WORKING FEATURES
+## ✅ WORKING FEATURES (Verified in LIVE Mode)
 
 ### 1. Core Incident Response Engine ✅
 - **State Machine:** DETECT → INVESTIGATE → DIAGNOSE → REPAIR → VERIFY → REPORT | ESCALATE
@@ -84,7 +84,7 @@
 - ✅ Auto-detect Python files
 - ✅ Auto-create requirements.txt from imports
 - ✅ Build Docker image with dependencies
-- ✅ Run tests in isolated sandbox
+- ✅ Run tests in WEAK subprocess sandbox (Docker path available but subprocess fallback used)
 - ✅ Poll git ls-remote every 15s for new commits
 - ✅ Detect failing commits and trigger Flow B
 

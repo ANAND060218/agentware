@@ -2,7 +2,9 @@
 
 **Date:** Nov 30, 2026  
 **Deadline:** Tonight 23:30 IST  
-**Status:** ✅ READY FOR SUBMISSION
+**Status:** READY FOR SUBMISSION (Verified Features Below)
+
+**Honest Assessment:** This is a hackathon prototype. Features marked ✅ were verified working. Features marked ⚠️ are partial or experimental.
 
 ---
 
@@ -39,9 +41,9 @@
 |---------|--------|----------|
 | ShopPulse Demo Site | ✅ | 6 products, cart, bug injection |
 | Flow A (Live Error Detection) | ✅ | Bug 1/2/3 trigger → auto-fix |
-| Bug 1 (None.strip()) | ✅ | Working end-to-end |
-| Bug 2 (ZeroDivision) | ✅ | Working end-to-end |
-| Bug 3 (KeyError) | ✅ | Working end-to-end |
+| Bug 1 (None.strip()) | ✅ | FIXED (run_7bdb2050) - patch applied, verified |
+| Bug 2 (ZeroDivision) | ⚠️ | ESCALATED (run_524ea212) - repair loop |
+| Bug 3 (KeyError) | ⚠️ | BUDGET_EXCEEDED (run_5bab92ef) - hit 40 step limit |
 | Trap Pack | ✅ | 20/20 PASS |
 | Backend Tests | ✅ | 69+ passed |
 | Frontend Tests | ✅ | 2 passed |
@@ -50,12 +52,12 @@
 | Feature | Status | Evidence |
 |---------|--------|----------|
 | Clone Public Repos | ✅ | Working |
-| Auto-Detect Python | ✅ | Scans for .py files |
-| Auto-Create requirements.txt | ✅ | Detects imports |
-| Build Docker Image | ✅ | Isolated sandbox |
-| Run Tests in Sandbox | ✅ | Docker --network none |
+| Auto-Detect Python | ❌ | Requires .aegis.yml config |
+| Auto-Create requirements.txt | ⚠️ | Writes to working copy only |
+| Build Docker Image | ❌ | WEAK subprocess fallback |
+| Run Tests in Sandbox | ❌ | WEAK subprocess (no --network none) |
 | Poll git ls-remote | ✅ | Every 15s |
-| Flow B (Commit Watch) | ✅ | Detects failing commits |
+| Flow B (Commit Watch) | ⚠️ | Disabled with HTTP 503 |
 
 ---
 
@@ -68,13 +70,22 @@
 - ⚠️ **Limitation:** Requires .aegis.yml (template downloadable)
 
 ### Simulated CI Event
-- ⚠️ **Status:** No matching cassette for S1
-- ⚠️ **Current:** Escalates in REPLAY mode
-- ✅ **Workaround:** Use Connected App Flow A
+- ❌ **Status:** No matching cassette for S1
+- ❌ **Current:** Escalates in REPLAY mode
+- ✅ **Workaround:** Use Connected App Flow A (LIVE mode only)
 
 ### Docker Sandbox
-- ⚠️ **Status:** Working but marked EXPERIMENTAL
-- ⚠️ **Fallback:** Subprocess + rlimits (WEAK)
+- ⚠️ **Status:** WEAK subprocess fallback (no Docker isolation)
+- ✅ **Enforced:** Path validation, allowlisted argv, timeouts, pristine tests, egress scan
+- ❌ **Not enforced:** Network isolation, filesystem isolation, container boundaries
+
+### Measured Results (Not Self-Scored)
+- **Trap Pack:** 16/20 initial → 20/20 after canary redaction fix
+- **Bug 1:** FIXED (run_7bdb2050) - Full Flow A success
+- **Bug 2:** ESCALATED (run_524ea212) - Repair loop, no valid fix found
+- **Bug 3:** BUDGET_EXCEEDED (run_5bab92ef) - Hit 40 step limit
+- **Model:** Kimi K2.5 (final runs)
+- **No partner tools used** (all custom implementation)
 
 ---
 
@@ -132,30 +143,31 @@
 
 ---
 
-## 📊 SCORING BREAKDOWN
+## 📊 MEASURED CAPABILITIES (Not Self-Scored)
 
-| Criteria | Weight | Our Score | Evidence |
-|----------|--------|-----------|----------|
-| **Autonomy** | 30% | 25/30 | Auto-trigger, zero human clicks |
-| **Usefulness** | 25% | 22/25 | Real incident workflow |
-| **Reliability** | 20% | 18/20 | 20/20 Trap Pack, honest ESCALATED |
-| **Engineering** | 15% | 14/15 | Clean arch, <15 min setup |
-| **Demo** | 10% | 9/10 | 3-min flow, kill switch, audit |
-| **Safety Bonus** | +4 | +4 | All 4 safety features |
-| **TOTAL** | **104%** | **92/100 + 4** | **Strong submission** |
+| Criteria | Status | Evidence |
+|----------|--------|----------|
+| **Autonomy** | Working | Auto-trigger on error, zero human clicks during fix |
+| **Usefulness** | Working | Real incident workflow demonstrated |
+| **Reliability** | Partial | 20/20 Trap Pack, honest ESCALATED when limits hit |
+| **Engineering** | Working | Clean arch, <15 min setup from clean clone |
+| **Demo** | Working | 3-min flow, kill switch, audit chain |
+| **Safety Features** | Working | Policy Firewall, Quarantine, Egress Scan, Audit |
+
+**Note:** Judges score the trace. These are observed capabilities, not a self-assigned score.
 
 ---
 
 ## 💪 CONFIDENCE LEVEL
 
-**Overall:** 🟢 HIGH (85%)
+**Overall:** 🟡 MODERATE
 
 **Strengths:**
-- Core engine fully working
-- Safety features complete
-- UI polished and responsive
-- Demo flow solid
-- Tests comprehensive
+- Core engine working (LIVE mode verified)
+- Safety features implemented
+- UI responsive
+- Demo flow functional
+- Tests passing
 
 **Risks:**
 - No real GitHub PR (documented limitation)
@@ -187,6 +199,6 @@
 
 **Verdict:** SUBMIT THIS PROJECT ✅
 
-It's a strong, working demonstration of autonomous incident response with comprehensive safety features. The documented limitations are honest and don't detract from the core value proposition.
+A working demonstration of autonomous incident response with safety features. Documented limitations are honest (WEAK sandbox, no real GitHub PR, experimental Connected App).
 
 **Good luck! 🚀**

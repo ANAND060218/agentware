@@ -111,7 +111,7 @@
 - "20/20 Trap Pack - all safety tests pass"
 
 ### Engineering (15%)
-- "Clean architecture: FastAPI + React, Docker isolated"
+- "Clean architecture: FastAPI + React, Docker multi-stage build"
 - "REPLAY mode: works without API key using recorded cassettes"
 - "< 15 minute setup for judges"
 
@@ -197,7 +197,7 @@
 1. **"It actually works"** - Live bug detection, real-time fix, human review
 2. **"Safety first"** - Policy firewall, kill switch, audit trail, quarantine
 3. **"Honest limits"** - Documented in README, NEAR_MISS.md shows transparency
-4. **"Judge-ready"** - < 15 min setup, REPLAY mode, Docker isolated
+4. **"Judge-ready"** - < 15 min setup, REPLAY mode, Docker multi-stage build
 5. **"Production potential"** - Clean architecture, modular, extensible
 
 ---
