@@ -1018,6 +1018,40 @@ async def update_tool_config(req: ToolSettingsRequest):
     return await get_config()
 
 
+@router.post("/reset", dependencies=[Depends(require_admin_token)])
+async def reset_system():
+    """Reset the system to initial state: clear runs, traces, and controller state.
+    
+    Preserves API keys and configuration. Only clears runtime activity.
+    """
+    global controller, _connected_app
+    
+    # Stop any active runs
+    for run_id in list(controller._runs.keys()):
+        managed = controller._runs.get(run_id)
+        if managed and managed.task and not managed.task.done():
+            managed.task.cancel()
+            try:
+                await asyncio.wait_for(managed.task, timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
+    
+    # Clear controller state
+    controller._runs.clear()
+    controller._runs_by_scenario.clear()
+    
+    # Stop connected app if running
+    if _connected_app:
+        await _connected_app.disconnect()
+    
+    return {
+        "ok": True,
+        "message": "System reset complete. All runs cleared. Configuration preserved.",
+        "runs_cleared": True,
+        "config_preserved": True
+    }
+
+
 # ── Tier A Watch Mode (External Repo) ───────────────────────────────
 _IGNORED_REPO_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", "dist", "build", "site-packages"}
 _active_repo_watcher: dict[str, Any] = {"watcher": None, "task": None, "repo_path": "", "test_command": "pytest", "status": "DISCONNECTED"}

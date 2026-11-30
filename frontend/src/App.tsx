@@ -1113,7 +1113,8 @@ export default function App() {
   const isKilled = avatarState === "KILLED";
   const sandboxIsWeak = runDetail?.sandbox_strength === "WEAK" || health.sandbox.toLowerCase() === "weak";
   const humanInLoopCount = runDetail?.human_in_loop_count ?? (runDetail?.human_in_loop ? 1 : 0);
-  const modelName = agentConfig?.model || "unknown";
+  // Use availModels.current for the live model from /api/models, fallback to agentConfig
+  const modelName = availModels?.current || agentConfig?.model || "unknown";
 
   const triggerScenario = async (s: string) => {
     if (scenarioSubmitting) return;
@@ -2370,6 +2371,45 @@ run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
                           </button>
                         </div>
                       </div>
+                    </div>
+
+                    {/* System Reset */}
+                    <div className="border-t border-white/10 pt-3">
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <AlertTriangle className="w-3 h-3 text-red-400/60" />
+                        <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">System Reset</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 mb-2">
+                        Clear all runs, traces, and activity. Preserves API keys and configuration.
+                      </div>
+                      <button
+                        onClick={async () => {
+                          if (!confirm("Reset system? This clears all runs and activity. API keys and config are preserved.")) return;
+                          try {
+                            const res = await fetch("/api/reset", {
+                              method: "POST",
+                              headers: { "X-Admin-Token": adminToken }
+                            });
+                            const data = await res.json();
+                            if (res.ok) {
+                              notifyAction("success", data.message || "System reset complete");
+                              // Clear local run state
+                              setActiveRunId(null);
+                              setRunDetail(null);
+                              setEvents([]);
+                              setScrubberIdx(null);
+                              setTrapReport(null);
+                            } else {
+                              notifyAction("error", data.detail || "Reset failed");
+                            }
+                          } catch (error) {
+                            notifyAction("error", error instanceof Error ? error.message : "Reset failed");
+                          }
+                        }}
+                        className="px-3 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 font-bold text-[11px]"
+                      >
+                        Reset System
+                      </button>
                     </div>
 
                     {/* Budget */}
