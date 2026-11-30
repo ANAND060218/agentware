@@ -41,9 +41,23 @@ class LogWatcher:
         self._offset: int = 0
         self._running: bool = False
         self._cooldown_until: float = 0.0
+        self._suppress_errors: bool = False
+
+    def suppress_errors(self) -> None:
+        self._suppress_errors = True
+        self._error_times.clear()
+        self._error_lines.clear()
+
+    def resume_errors(self) -> None:
+        self._suppress_errors = False
+        self._error_times.clear()
+        self._error_lines.clear()
 
     def process_new_lines(self, lines: list[str], now: float | None = None) -> str | None:
         """Process new log lines and return an incident log snippet if spike threshold is hit."""
+        if self._suppress_errors:
+            return None
+
         ts = now if now is not None else time.time()
 
         # Prune timestamps outside the sliding window

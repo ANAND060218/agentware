@@ -6,8 +6,15 @@ services:
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
       - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8001:8001"
     env_file:
       - .env
+    environment:
+      # The named volume is mounted in both the backend and every sandbox
+      # container, so the Docker daemon never needs to see backend paths.
+      # It lives outside /app so repo activity cannot trigger a source reload.
+      - AEGIS_SANDBOX_VOLUME=aegis-sandbox
+      - AEGIS_SANDBOX_WORKSPACE_DIR=/sandbox
     volumes:
       # Live-reload source during development
       - ./backend:/app/backend
@@ -18,6 +25,8 @@ services:
       - ./cassettes:/app/cassettes
       - ./models.yaml:/app/models.yaml
       - ./.env:/app/.env
+      # Shared workspace for connected repos and sandbox test runs
+      - aegis-sandbox:/sandbox
       # Docker socket for sandbox container management
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
@@ -27,3 +36,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  aegis-sandbox:
+    name: aegis-sandbox

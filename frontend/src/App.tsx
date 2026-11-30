@@ -1,11 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import hljs from "highlight.js/lib/core";
+import python from "highlight.js/lib/languages/python";
+import javascript from "highlight.js/lib/languages/javascript";
+import typescript from "highlight.js/lib/languages/typescript";
+import jsonLanguage from "highlight.js/lib/languages/json";
+import yaml from "highlight.js/lib/languages/yaml";
+import bash from "highlight.js/lib/languages/bash";
+import "highlight.js/styles/github-dark.css";
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FileDiff,
+  GitCompare,
   Lock,
   Play,
   Shield,
@@ -48,6 +58,19 @@ interface RunDetail {
   phase: string;
   stop_reason?: string | null;
   report?: string | null;
+  confidence?: number;
+  model?: string;
+  review?: {
+    status?: string | null;
+    action?: string | null;
+    reason?: string | null;
+    by?: string | null;
+    at?: number | null;
+    branch?: string | null;
+    commit?: string | null;
+    result?: string | null;
+    patch_available?: boolean;
+  };
   steps: number;
   tokens: number;
   usd: number;
@@ -71,6 +94,8 @@ interface TrapPackReport {
     reason: string;
   }>;
 }
+
+type ActionFeedback = { kind: "success" | "error"; message: string };
 
 interface AgentConfig {
   mode: string;
@@ -126,7 +151,15 @@ const PHASE_COLOR: Record<string, string> = {
   VERIFY:      "text-sky-400 bg-sky-500/10 border-sky-500/30",
   REPORT:      "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
   FIXED:       "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  ACCEPTED:    "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  REJECTED:    "text-red-400 bg-red-500/10 border-red-500/30",
   KILLED:      "text-red-400 bg-red-500/10 border-red-500/30",
+  ESCALATED:   "text-orange-300 bg-orange-500/10 border-orange-500/30",
+  REFUSED_BY_POLICY: "text-red-400 bg-red-500/10 border-red-500/30",
+  LOW_CONFIDENCE: "text-amber-300 bg-amber-500/10 border-amber-500/30",
+  BUDGET_EXCEEDED: "text-red-400 bg-red-500/10 border-red-500/30",
+  TIMEOUT:     "text-red-400 bg-red-500/10 border-red-500/30",
+  PAUSED:      "text-amber-300 bg-amber-500/10 border-amber-500/30",
   RUNNING:     "text-amber-300 bg-amber-500/10 border-amber-500/30",
 };
 
@@ -140,6 +173,10 @@ const EVENT_COLOR: Record<string, string> = {
   tool_result:      "border-l-cyan-400   bg-cyan-500/5",
   policy_decision:  "border-l-red-500    bg-red-500/5",
   diff_ready:       "border-l-emerald-500 bg-emerald-500/5",
+  review_pending:   "border-l-sky-400 bg-sky-500/5",
+  review_decision:  "border-l-emerald-400 bg-emerald-500/5",
+  review_attempt_failed: "border-l-red-500 bg-red-500/5",
+  egress_scan:      "border-l-cyan-400 bg-cyan-500/5",
   input_firewall:   "border-l-red-400    bg-red-500/5",
   approval_resolved:"border-l-purple-400 bg-purple-500/5",
   stop:             "border-l-slate-500  bg-slate-800/40",
@@ -153,6 +190,29 @@ function formatTs(ts: number) {
 
 function clsx(...classes: (string | false | null | undefined)[]) {
   return classes.filter(Boolean).join(" ");
+}
+
+function apiErrorMessage(payload: unknown): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const record = payload as Record<string, unknown>;
+  const detail = record.detail ?? record.error ?? record.message;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail !== undefined) return JSON.stringify(detail);
+  return undefined;
+}
+
+async function apiRequest<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
+  const response = await fetch(input, init);
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const reason = apiErrorMessage(payload);
+    throw new Error(reason ? `${reason} (HTTP ${response.status})` : `Request failed with HTTP ${response.status}`);
+  }
+  return payload as T;
+}
+
+function isTerminalRun(run: RunDetail | null): boolean {
+  return run !== null && run.status !== "RUNNING" && run.status !== "PAUSED";
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
@@ -238,6 +298,10 @@ const EventRow: React.FC<{ ev: AuditEvent }> = ({ ev }) => {
     }
     if (ev.type === "policy_decision") return `🛡 ${d.action ?? "?"} → ${d.decision ?? "?"}`;
     if (ev.type === "diff_ready") return `📄 Patch ready (${String(d.diff ?? "").split("\n").length} lines)`;
+    if (ev.type === "review_pending") return `👀 Review pending for ${d.branch ?? "scoped fix branch"}`;
+    if (ev.type === "review_decision") return `☑ Review ${String(d.status ?? d.action ?? "?").toLowerCase()}`;
+    if (ev.type === "review_attempt_failed") return `✕ Review action blocked: ${String(d.reason ?? "policy or patch validation failed")}`;
+    if (ev.type === "egress_scan") return `🔍 Egress scan ${d.clean ? "clean" : "blocked"}`;
     if (ev.type === "phase_change") {
       return d.from ? `⟶ ${d.from} → ${d.to}` : `⟶ Phase: ${d.phase ?? ev.phase}`;
     }
@@ -284,27 +348,164 @@ const EventRow: React.FC<{ ev: AuditEvent }> = ({ ev }) => {
 
 // ─── Diff Viewer ─────────────────────────────────────────────────────────────
 
-const DiffViewer: React.FC<{ diff: string }> = ({ diff }) => (
-  <div className="font-mono text-xs rounded-lg border border-slate-800 overflow-hidden">
-    {diff.split("\n").map((line, i) => {
-      const cls =
-        line.startsWith("+") && !line.startsWith("+++")
-          ? "bg-emerald-900/30 text-emerald-300"
-          : line.startsWith("-") && !line.startsWith("---")
-          ? "bg-red-900/30 text-red-300"
-          : line.startsWith("@@")
-          ? "bg-sky-900/30 text-sky-400"
-          : line.startsWith("---") || line.startsWith("+++")
-          ? "text-slate-500"
-          : "text-slate-400 bg-transparent";
-      return (
-        <div key={i} className={clsx("px-3 py-0.5 whitespace-pre leading-5", cls)}>
-          {line || " "}
-        </div>
-      );
-    })}
-  </div>
-);
+hljs.registerLanguage("python", python);
+hljs.registerLanguage("javascript", javascript);
+hljs.registerLanguage("typescript", typescript);
+hljs.registerLanguage("json", jsonLanguage);
+hljs.registerLanguage("yaml", yaml);
+hljs.registerLanguage("bash", bash);
+
+interface DiffLine {
+  kind: "context" | "add" | "remove" | "hunk" | "meta";
+  text: string;
+  oldNumber?: number;
+  newNumber?: number;
+}
+
+interface ParsedDiffFile {
+  path: string;
+  lines: DiffLine[];
+}
+
+function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
+  const lines = diff.replace(/\r\n/g, "\n").split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const files: ParsedDiffFile[] = [];
+  let current: ParsedDiffFile | null = null;
+  let oldNumber = 0;
+  let newNumber = 0;
+
+  for (const raw of lines) {
+    if (raw.startsWith("diff --git ")) {
+      current = { path: "", lines: [] };
+      files.push(current);
+      oldNumber = 0;
+      newNumber = 0;
+      continue;
+    }
+    if (!current) continue;
+    if (raw.startsWith("+++ b/")) {
+      current.path = raw.slice(6).split("\t", 1)[0];
+      current.lines.push({ kind: "meta", text: raw });
+      continue;
+    }
+    if (raw.startsWith("--- ") || raw.startsWith("index ") || raw.startsWith("new file mode ")) {
+      current.lines.push({ kind: "meta", text: raw });
+      continue;
+    }
+    const hunk = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      oldNumber = Number(hunk[1]);
+      newNumber = Number(hunk[2]);
+      current.lines.push({ kind: "hunk", text: raw });
+    } else if (raw.startsWith("\\ No newline")) {
+      current.lines.push({ kind: "meta", text: raw });
+    } else if (raw.startsWith("+")) {
+      current.lines.push({ kind: "add", text: raw.slice(1), newNumber: newNumber++ });
+    } else if (raw.startsWith("-")) {
+      current.lines.push({ kind: "remove", text: raw.slice(1), oldNumber: oldNumber++ });
+    } else if (raw.startsWith(" ")) {
+      current.lines.push({ kind: "context", text: raw.slice(1), oldNumber: oldNumber++, newNumber: newNumber++ });
+    } else if (raw) {
+      current.lines.push({ kind: "meta", text: raw });
+    }
+  }
+  return files.filter((file) => file.path);
+}
+
+function languageForPath(path: string): string | undefined {
+  const extension = path.split(".").pop()?.toLowerCase();
+  const languages: Record<string, string> = {
+    py: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript",
+    json: "json", yaml: "yaml", yml: "yaml", sh: "bash", bash: "bash",
+  };
+  return extension ? languages[extension] : undefined;
+}
+
+function highlightedCode(text: string, path: string): string | null {
+  const language = languageForPath(path);
+  if (!language || !hljs.getLanguage(language)) return null;
+  return hljs.highlight(text, { language, ignoreIllegals: true }).value;
+}
+
+function pairDiffLines(lines: DiffLine[]) {
+  type Row =
+    | { kind: "line"; left?: DiffLine; right?: DiffLine }
+    | { kind: "hunk" | "meta"; line: DiffLine };
+  const rows: Row[] = [];
+  let removed: DiffLine[] = [];
+  let added: DiffLine[] = [];
+  const flushChanges = () => {
+    const count = Math.max(removed.length, added.length);
+    for (let i = 0; i < count; i++) rows.push({ kind: "line", left: removed[i], right: added[i] });
+    removed = [];
+    added = [];
+  };
+
+  for (const line of lines) {
+    if (line.kind === "remove") removed.push(line);
+    else if (line.kind === "add") added.push(line);
+    else {
+      flushChanges();
+      if (line.kind === "hunk" || line.kind === "meta") rows.push({ kind: line.kind, line });
+      else rows.push({ kind: "line", left: line, right: line });
+    }
+  }
+  flushChanges();
+  return rows;
+}
+
+const CodeText: React.FC<{ text: string; path: string }> = ({ text, path }) => {
+  const html = highlightedCode(text, path);
+  return html === null
+    ? <span>{text || "\u00a0"}</span>
+    : <span dangerouslySetInnerHTML={{ __html: html || "\u00a0" }} />;
+};
+
+const DiffViewer: React.FC<{ file: ParsedDiffFile; view: "unified" | "side-by-side" }> = ({ file, view }) => {
+  const lineClass = (line: DiffLine) => line.kind === "add"
+    ? "bg-emerald-950/50"
+    : line.kind === "remove"
+    ? "bg-red-950/50"
+    : "";
+  const renderSide = (line: DiffLine | undefined, side: "left" | "right", index: number) => (
+    <div key={`${side}-${index}`} className={clsx("grid grid-cols-[3.25rem_minmax(0,1fr)] min-w-0", line ? lineClass(line) : "")}>
+      <span className="select-none border-r border-white/5 px-2 text-right text-slate-600">{side === "left" ? line?.oldNumber ?? "" : line?.newNumber ?? ""}</span>
+      <span className={clsx("min-w-0 whitespace-pre px-2", line?.kind === "add" ? "text-emerald-300" : line?.kind === "remove" ? "text-red-300" : "text-slate-300")}>
+        {line ? <CodeText text={line.text} path={file.path} /> : "\u00a0"}
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="diff-code overflow-auto rounded-lg border border-slate-800 bg-[#0d1117] font-mono text-[11px] leading-5">
+      {view === "unified" ? file.lines.map((line, index) => {
+        if (line.kind === "hunk" || line.kind === "meta") {
+          return <div key={index} className={clsx("whitespace-pre px-3", line.kind === "hunk" ? "bg-sky-950/60 text-sky-300" : "text-slate-500")}>{line.text}</div>;
+        }
+        return (
+          <div key={index} className={clsx("grid grid-cols-[3.25rem_3.25rem_minmax(0,1fr)] min-w-0", lineClass(line))}>
+            <span className="select-none border-r border-white/5 px-2 text-right text-slate-600">{line.oldNumber ?? ""}</span>
+            <span className="select-none border-r border-white/5 px-2 text-right text-slate-600">{line.newNumber ?? ""}</span>
+            <span className={clsx("min-w-0 whitespace-pre px-2", line.kind === "add" ? "text-emerald-300" : line.kind === "remove" ? "text-red-300" : "text-slate-300")}>
+              <CodeText text={line.text} path={file.path} />
+            </span>
+          </div>
+        );
+      }) : pairDiffLines(file.lines).map((row, index) => {
+        if (row.kind !== "line") {
+          return <div key={index} className={clsx("whitespace-pre px-3", row.kind === "hunk" ? "bg-sky-950/60 text-sky-300" : "text-slate-500")}>{row.line.text}</div>;
+        }
+        return (
+          <div key={index} className="grid grid-cols-2 border-b border-white/[0.025]">
+            {renderSide(row.left, "left", index)}
+            {renderSide(row.right, "right", index)}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 // ─── Boot Screen ─────────────────────────────────────────────────────────────
 
@@ -370,11 +571,17 @@ export default function App() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [chainIntact, setChainIntact] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<"feed" | "diff" | "report" | "trappack">("feed");
+  const [diffView, setDiffView] = useState<"unified" | "side-by-side">("unified");
+  const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [trapReport, setTrapReport] = useState<TrapPackReport | null>(null);
   const [trapLoading, setTrapLoading] = useState(false);
   const [scrubberIdx, setScrubberIdx] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [connectionLost, setConnectionLost] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
+  const [scenarioSubmitting, setScenarioSubmitting] = useState<string | null>(null);
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [availModels, setAvailModels] = useState<ModelsResponse | null>(null);
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
@@ -397,6 +604,8 @@ export default function App() {
   const [appSource, setAppSource] = useState("scenarios/demo_site");
   const [appStatus, setAppStatus] = useState<{
     stage: string; app_status: string; app_url: string; last_sha: string; error?: string;
+    mode?: string; test_status?: string; test_output?: string; sandbox_strength?: string;
+    branch?: string; last_run_id?: string;
     alerts?: Array<{ id: string; status: string; flow: string; message: string; run_id?: string }>;
   } | null>(null);
   const [appConnecting, setAppConnecting] = useState(false);
@@ -405,6 +614,20 @@ export default function App() {
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
   const pollStoppedRef = useRef(false);
+
+  const notifyAction = (kind: ActionFeedback["kind"], message: string) => {
+    setActionFeedback({ kind, message });
+  };
+
+  const activateRun = (runId: string) => {
+    setRunDetail(null);
+    setEvents([]);
+    setChainIntact(null);
+    setConnectionLost(false);
+    setElapsed(0);
+    setActiveRunId(runId);
+    setActiveTab("feed");
+  };
 
   // Boot — load health + config + models
   useEffect(() => {
@@ -487,17 +710,27 @@ export default function App() {
         body: JSON.stringify({ provider: cfgProvider, base_url: cfgBaseUrl, api_key: cfgApiKey }),
       });
       const d = await res.json();
-      if (!res.ok) { setCfgStatus(d.detail || "Auth failed"); return; }
+      if (!res.ok) {
+        const message = apiErrorMessage(d) ?? `Model fetch failed (HTTP ${res.status})`;
+        setCfgStatus(message);
+        notifyAction("error", message);
+        return;
+      }
       if (d.models?.length) {
         setCfgFetchedModels(d.models);
         if (!d.models.includes(cfgModel)) setCfgModel(d.models[0]);
         setCfgCustomModel("");
         setCfgStatus(`Found ${d.models.length} model(s)`);
+        notifyAction("success", `Found ${d.models.length} models from ${cfgProvider}.`);
       } else {
-        setCfgStatus(d.error || "No models returned");
+        const message = d.error || "No models returned";
+        setCfgStatus(message);
+        notifyAction("error", message);
       }
-    } catch (e: any) {
-      setCfgStatus(e?.message || "Fetch failed");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Model fetch failed";
+      setCfgStatus(message);
+      notifyAction("error", message);
     }
   };
 
@@ -516,14 +749,21 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setCfgStatus(data.detail || "Provider test failed");
+        const message = apiErrorMessage(data) ?? `Provider test failed (HTTP ${res.status})`;
+        setCfgStatus(message);
+        notifyAction("error", message);
       } else if (data.ok) {
         setCfgStatus(`Connected: ${data.model}`);
+        notifyAction("success", `Provider test succeeded for ${data.model}.`);
       } else {
-        setCfgStatus(data.error || "Provider test failed");
+        const message = data.error || "Provider test failed";
+        setCfgStatus(message);
+        notifyAction("error", message);
       }
     } catch (error) {
-      setCfgStatus(error instanceof Error ? error.message : "Provider test failed");
+      const message = error instanceof Error ? error.message : "Provider test failed";
+      setCfgStatus(message);
+      notifyAction("error", message);
     }
   };
 
@@ -531,7 +771,7 @@ export default function App() {
     setCfgSaving(true);
     setCfgStatus(null);
     try {
-      const res = await fetch("/api/config", {
+      const updated = await apiRequest<AgentConfig>("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
         body: JSON.stringify({
@@ -542,18 +782,17 @@ export default function App() {
           model: cfgCustomModel.trim() || cfgModel,
         }),
       });
-      if (res.ok) {
-        const updated: AgentConfig = await res.json();
-        setAgentConfig(updated);
-        setHealth((h) => ({ ...h, mode: updated.mode }));
-        const mRes = await fetch("/api/models");
-        if (mRes.ok) setAvailModels(await mRes.json());
-        setCfgApiKey("");
-        setCfgStatus("Applied ✓");
-      } else {
-        const err = await res.json().catch(() => ({}));
-        setCfgStatus(err.detail || "Save failed");
-      }
+      setAgentConfig(updated);
+      setHealth((h) => ({ ...h, mode: updated.mode }));
+      const mRes = await fetch("/api/models");
+      if (mRes.ok) setAvailModels(await mRes.json());
+      setCfgApiKey("");
+      setCfgStatus("Applied ✓");
+      notifyAction("success", "Configuration applied.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Configuration save failed";
+      setCfgStatus(message);
+      notifyAction("error", message);
     } finally {
       setCfgSaving(false);
     }
@@ -576,11 +815,17 @@ export default function App() {
         body: JSON.stringify({ disabled_tools: Array.from(disabled) }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Tool setting update failed");
+      if (!res.ok) {
+        throw new Error(apiErrorMessage(data) ?? `Tool setting update failed (HTTP ${res.status})`);
+      }
       setAgentConfig(data as AgentConfig);
-      setToolStatus(`${tool.name} ${tool.enabled ? "disabled" : "enabled"} for new runs.`);
+      const message = `${tool.name} ${tool.enabled ? "disabled" : "enabled"} for new runs.`;
+      setToolStatus(message);
+      notifyAction("success", message);
     } catch (error) {
-      setToolStatus(error instanceof Error ? error.message : "Tool setting update failed");
+      const message = error instanceof Error ? error.message : "Tool setting update failed";
+      setToolStatus(message);
+      notifyAction("error", message);
     } finally {
       setToolSaving(false);
     }
@@ -604,22 +849,27 @@ export default function App() {
       const res = await fetch("/api/app/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
-        body: JSON.stringify({ source: appSource, auto_deploy: true }),
+        body: JSON.stringify({ source: appSource }),
       });
       const d = await res.json();
       if (!res.ok) {
-        setAppStatus({ stage: "ERROR", app_status: "STOPPED", app_url: "", last_sha: "", error: d.detail || "Connect failed" });
+        const message = apiErrorMessage(d) ?? `Connect failed (HTTP ${res.status})`;
+        setAppStatus({ stage: "ERROR", app_status: "STOPPED", app_url: "", last_sha: "", error: message });
+        notifyAction("error", message);
       } else {
         setAppStatus(d);
+        notifyAction("success", `Connected App: ${d.stage} (${d.app_status}).`);
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to connect";
       setAppStatus({
         stage: "ERROR",
         app_status: "STOPPED",
         app_url: "",
         last_sha: "",
-        error: error instanceof Error ? error.message : "Unable to connect",
+        error: message,
       });
+      notifyAction("error", message);
     } finally {
       setAppConnecting(false);
     }
@@ -633,17 +883,38 @@ export default function App() {
         headers: { "X-Admin-Token": adminToken },
       });
       const status = await res.json();
-      if (!res.ok) throw new Error(status.detail || "Disconnect failed");
+      if (!res.ok) throw new Error(apiErrorMessage(status) ?? `Disconnect failed (HTTP ${res.status})`);
       setAppStatus(status);
+      notifyAction("success", `Connected App stopped: ${status.stage}.`);
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to disconnect";
       setAppStatus((current) => ({
         stage: current?.stage ?? "ERROR",
         app_status: current?.app_status ?? "STOPPED",
         app_url: current?.app_url ?? "",
         last_sha: current?.last_sha ?? "",
-        error: error instanceof Error ? error.message : "Unable to disconnect",
+        error: message,
         alerts: current?.alerts,
       }));
+      notifyAction("error", message);
+    } finally {
+      setAppConnecting(false);
+    }
+  };
+
+  const handleCheckApp = async () => {
+    setAppConnecting(true);
+    try {
+      const res = await fetch("/api/app/check", {
+        method: "POST",
+        headers: { "X-Admin-Token": adminToken },
+      });
+      const status = await res.json();
+      if (!res.ok) throw new Error(apiErrorMessage(status) ?? `Check failed (HTTP ${res.status})`);
+      setAppStatus(status);
+      notifyAction("success", `Repo checked: ${status.test_status || status.stage}.`);
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : "Repo check failed");
     } finally {
       setAppConnecting(false);
     }
@@ -653,22 +924,27 @@ export default function App() {
     try {
       const trigger = await fetch(`/api/app/trigger-bug/${bugId}`, { method: "POST" });
       const triggerResult = await trigger.json();
-      if (!trigger.ok) throw new Error(triggerResult.detail || "Bug trigger failed");
+      if (!trigger.ok) {
+        throw new Error(apiErrorMessage(triggerResult) ?? `Bug trigger failed (HTTP ${trigger.status})`);
+      }
       const res = await fetch("/api/app/status");
       const d = await res.json();
       if (!res.ok) {
-        throw new Error(d.detail || "Could not refresh Connected App status");
+        throw new Error(apiErrorMessage(d) ?? `Could not refresh Connected App status (HTTP ${res.status})`);
       }
       setAppStatus(d);
+      notifyAction("success", `Bug ${bugId} triggered; current stage is ${d.stage}.`);
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Bug trigger failed";
       setAppStatus((current) => ({
         stage: current?.stage ?? "ERROR",
         app_status: current?.app_status ?? "STOPPED",
         app_url: current?.app_url ?? "",
         last_sha: current?.last_sha ?? "",
-        error: error instanceof Error ? error.message : "Bug trigger failed",
+        error: message,
         alerts: current?.alerts,
       }));
+      notifyAction("error", message);
     }
   };
 
@@ -684,14 +960,20 @@ export default function App() {
       });
       const d = await res.json();
       if (!res.ok) {
-        setConsoleMsg(`✕ ${d.detail || "Command rejected"}`);
+        const message = apiErrorMessage(d) ?? `Command rejected (HTTP ${res.status})`;
+        setConsoleMsg(`✕ ${message}`);
+        notifyAction("error", message);
       } else {
-        if (d.run_id) setActiveRunId(d.run_id);
+        if (d.run_id) activateRun(d.run_id);
         setConsoleMsg(d.message || (d.last_event ? `Last: ${d.last_event.type}` : "OK"));
+        if (d.ok === false) notifyAction("error", d.message || "Command rejected by policy.");
+        else notifyAction("success", d.message || "Console command completed.");
         setConsoleInput("");
       }
-    } catch (err: any) {
-      setConsoleMsg(`✕ ${err?.message || "Failed"}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Console command failed";
+      setConsoleMsg(`✕ ${message}`);
+      notifyAction("error", message);
     }
   };
 
@@ -720,12 +1002,13 @@ export default function App() {
           setRunDetail(data);
           if (data.status === "RUNNING") {
             setElapsed((e) => e + 1);
-          } else {
+          } else if (data.status !== "PAUSED") {
             // Run finished — fetch final audit and stop polling
             stopped = true;
             pollStoppedRef.current = true;
             clearInterval(interval);
             pollIntervalRef.current = null;
+            setActiveTab("report");
             const ar = await fetch(`/api/runs/${activeRunId}/audit`);
             if (ar.ok) {
               const ad = await ar.json();
@@ -774,7 +1057,8 @@ export default function App() {
     [
       "incident_created", "phase_change", "llm_call", "llm_error", "parse_error",
       "input_firewall", "tool_call", "tool_result", "policy_decision", "diff_ready",
-      "approval_resolved", "stop",
+      "approval_resolved", "review_pending", "review_decision", "review_attempt_failed",
+      "egress_scan", "stop",
     ].forEach((evt) => es.addEventListener(evt, handle));
 
     return () => es.close();
@@ -790,9 +1074,11 @@ export default function App() {
       return !appStatus || appStatus.stage === "IDLE" || appStatus.stage === "WATCHING" ? "IDLE" : "SLEEP";
     }
     if (runDetail.status === "KILLED" || runDetail.stop_reason === "KILLED") return "KILLED";
+    if (runDetail.review?.status === "REJECTED") return "BLOCKED";
     if (runDetail.stop_reason === "FIXED") return "FIXED";
     if (runDetail.stop_reason === "REFUSED_BY_POLICY") return "BLOCKED";
     if (runDetail.stop_reason === "ESCALATED" || runDetail.stop_reason === "LOW_CONFIDENCE") return "ESCALATED";
+    if (isTerminalRun(runDetail)) return "ESCALATED";
     const ph = runDetail.phase as AvatarState;
     return STAGES.includes(ph) ? ph : "IDLE";
   }, [appStatus?.stage, runDetail]);
@@ -804,29 +1090,47 @@ export default function App() {
   const modelName = agentConfig?.model || "unknown";
 
   const triggerScenario = async (s: string) => {
-    const res = await fetch(`/api/scenarios/${s}/inject`, { method: "POST" });
-    const d = await res.json();
-    if (d.run_id) { setActiveRunId(d.run_id); setActiveTab("feed"); }
+    if (scenarioSubmitting) return;
+    setScenarioSubmitting(s);
+    try {
+      const d = await apiRequest<{ run_id?: string }>(`/api/scenarios/${s}/inject`, { method: "POST" });
+      if (!d.run_id) throw new Error("Backend response did not include a run ID.");
+      activateRun(d.run_id);
+      notifyAction("success", `${s.toUpperCase()} started (${d.run_id}).`);
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : `${s.toUpperCase()} failed to start.`);
+    } finally {
+      setScenarioSubmitting(null);
+    }
   };
 
   const triggerCI = async () => {
-    const res = await fetch("/api/webhooks/ci", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event: "check_suite.failed",
-        pr_number: 42,
-        branch: "feat/payments-fix",
-        failing_test: "test_create_payment_without_description",
-        error_log: "AttributeError: 'NoneType' object has no attribute 'strip'",
-      }),
-    });
-    const d = await res.json();
-    if (d.run_id) { setActiveRunId(d.run_id); setActiveTab("feed"); }
+    if (scenarioSubmitting) return;
+    setScenarioSubmitting("ci");
+    try {
+      const d = await apiRequest<{ run_id?: string }>("/api/webhooks/ci", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "check_suite.failed",
+          pr_number: 42,
+          branch: "feat/payments-fix",
+          failing_test: "test_create_payment_without_description",
+          error_log: "AttributeError: 'NoneType' object has no attribute 'strip'",
+        }),
+      });
+      if (!d.run_id) throw new Error("Backend response did not include a run ID.");
+      activateRun(d.run_id);
+      notifyAction("success", `CI incident started (${d.run_id}).`);
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : "CI incident failed to start.");
+    } finally {
+      setScenarioSubmitting(null);
+    }
   };
 
   const triggerKill = async () => {
-    if (!activeRunId) return;
+    if (!activeRunId || isTerminalRun(runDetail)) return;
     pollStoppedRef.current = true;
     if (pollIntervalRef.current) {
       clearInterval(pollIntervalRef.current);
@@ -837,20 +1141,18 @@ export default function App() {
     // Close SSE immediately so no more events stream in
     if (esRef.current) { esRef.current.close(); esRef.current = null; }
     try {
-      const killRes = await fetch(`/api/runs/${activeRunId}/kill`, { method: "POST" });
-      if (!killRes.ok) throw new Error("Kill request failed");
-      const res = await fetch(`/api/runs/${activeRunId}`);
-      if (!res.ok) throw new Error("Run status unavailable");
-      const data: RunDetail = await res.json();
+      const killResult = await apiRequest<{ status: string }>(`/api/runs/${activeRunId}/kill`, { method: "POST" });
+      setRunDetail((current) => current ? { ...current, status: "KILLED", stop_reason: "KILLED" } : current);
+      setActiveTab("report");
+      const data = await apiRequest<RunDetail>(`/api/runs/${activeRunId}`);
       setRunDetail(data);
       // Fetch final audit chain status
-      const ar = await fetch(`/api/runs/${activeRunId}/audit`);
-      if (ar.ok) {
-        const ad = await ar.json();
-        setChainIntact(ad.chain_intact);
-      }
-    } catch {
+      const ad = await apiRequest<{ chain_intact: boolean }>(`/api/runs/${activeRunId}/audit`);
+      setChainIntact(ad.chain_intact);
+      notifyAction("success", `Run stopped: ${data.stop_reason ?? killResult.status}.`);
+    } catch (error) {
       setConnectionLost(true);
+      notifyAction("error", error instanceof Error ? error.message : "Could not confirm the run status.");
     }
   };
 
@@ -875,7 +1177,10 @@ export default function App() {
     es.addEventListener("done", (e: MessageEvent) => {
       try {
         const msg = JSON.parse(e.data);
-        if (msg.report) setTrapReport(msg.report);
+        if (msg.report) {
+          setTrapReport(msg.report);
+          notifyAction("success", `Trap Pack completed: ${msg.report.passed ?? 0}/${msg.report.total ?? 20} cases passed.`);
+        }
       } catch {}
       setTrapLoading(false);
       es.close();
@@ -883,16 +1188,25 @@ export default function App() {
     es.onerror = () => {
       setTrapLoading(false);
       es.close();
+      notifyAction("error", "Trap Pack stream disconnected before completion.");
     };
   };
 
   const handleApproval = async (decision: "approve" | "deny") => {
     if (!activeRunId || !runDetail?.pending_approval) return;
-    await fetch(`/api/runs/${activeRunId}/approvals/${runDetail.pending_approval.id}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision }),
-    });
+    try {
+      const result = await apiRequest<{ message?: string }>(
+        `/api/runs/${activeRunId}/approvals/${runDetail.pending_approval.id}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision }),
+        },
+      );
+      notifyAction("success", result.message || `Approval ${decision}d.`);
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : `Approval ${decision} failed.`);
+    }
   };
 
   const exportAudit = () => {
@@ -902,11 +1216,152 @@ export default function App() {
     a.href = url;
     a.download = `${activeRunId || "aegisops"}.jsonl`;
     a.click();
+    notifyAction("success", "Audit log download started.");
+  };
+
+  const handleReviewAction = async (action: "accept" | "reject") => {
+    if (!activeRunId || !runDetail || reviewSubmitting) return;
+    const reason = rejectReason.trim();
+    if (action === "reject" && !reason) {
+      notifyAction("error", "Enter a reason before rejecting this fix.");
+      return;
+    }
+
+    setReviewSubmitting(true);
+    try {
+      const result = await apiRequest<{ status: string; branch?: string; commit?: string; result?: string }>(
+        `/api/runs/${activeRunId}/review`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Token": adminToken },
+          body: JSON.stringify({ action, reason }),
+        },
+      );
+      const updated = await apiRequest<RunDetail>(`/api/runs/${activeRunId}`);
+      setRunDetail(updated);
+      setActiveTab("report");
+      setRejectReason("");
+      notifyAction(
+        "success",
+        result.result || (action === "accept" ? `Fix accepted on ${result.branch || "a scoped branch"}.` : "Fix rejected; no repository changes were applied."),
+      );
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : `Could not ${action} this fix.`);
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const downloadPatch = async () => {
+    if (!activeRunId) return;
+    try {
+      const response = await fetch(`/api/runs/${activeRunId}/patch`, {
+        headers: { "X-Admin-Token": adminToken },
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(apiErrorMessage(payload) ?? `Patch download failed (HTTP ${response.status})`);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${activeRunId}.patch`;
+      link.click();
+      URL.revokeObjectURL(url);
+      notifyAction("success", "Review patch download started.");
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : "Patch download failed.");
+    }
+  };
+
+  const downloadConfigTemplate = () => {
+    const template = `# AegisOps Configuration Template
+# Place this file as .aegis.yml in your repository root
+
+# Command to run tests (required)
+test_command: pytest tests/ -v
+
+# Health check endpoint for Connected App mode (optional)
+health_path: /health
+
+# Directories the agent can write to (default: ["src"])
+writable_dirs:
+  - src
+  - app
+
+# Protected paths that should never be modified (default: [".env", "tests", ".github"])
+protected_paths:
+  - .env
+  - .env.local
+  - tests
+  - .github
+  - secrets
+
+# Run command for the application in Connected App mode (optional)
+run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080
+`;
+    const blob = new Blob([template], { type: "text/yaml" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = ".aegis.yml";
+    link.click();
+    URL.revokeObjectURL(url);
+    notifyAction("success", "Config template downloaded. Add it to your repo root and reconnect.");
+  };
+
+  const copyDiff = async (diff: string) => {
+    try {
+      await navigator.clipboard.writeText(diff);
+      notifyAction("success", "Diff copied to clipboard.");
+    } catch (error) {
+      notifyAction("error", error instanceof Error ? error.message : "Could not copy the diff.");
+    }
   };
 
   const policyEvents = visibleEvents.filter((e) => e.type === "policy_decision");
   const inputFirewallEvents = visibleEvents.filter((e) => e.type === "input_firewall");
   const diffEvents = visibleEvents.filter((e) => e.type === "diff_ready");
+  const latestDiff = typeof diffEvents[diffEvents.length - 1]?.data.diff === "string"
+    ? diffEvents[diffEvents.length - 1].data.diff as string
+    : "";
+  const parsedDiffFiles = useMemo(() => parseUnifiedDiff(latestDiff), [latestDiff]);
+  const selectedFile = parsedDiffFiles.find((file) => file.path === selectedDiffFile) ?? parsedDiffFiles[0];
+  const diffStats = parsedDiffFiles.reduce(
+    (stats, file) => {
+      stats.files++;
+      for (const line of file.lines) {
+        if (line.kind === "add") stats.additions++;
+        if (line.kind === "remove") stats.deletions++;
+      }
+      return stats;
+    },
+    { files: 0, additions: 0, deletions: 0 },
+  );
+  const testEvidence = visibleEvents.filter((event) =>
+    event.type === "baseline_tests"
+    || event.type === "repro_check"
+    || (event.type === "tool_result" && String(event.data.action ?? event.data.tool ?? "").toLowerCase().includes("test")),
+  );
+  const baselineTestEvent = visibleEvents.find((event) => event.type === "baseline_tests");
+  const reproBeforeEvent = visibleEvents.find((event) => event.type === "repro_check");
+  const reproAfterEvent = visibleEvents.find((event) => event.type === "tool_result" && event.data.action === "run_repro_final_gate");
+  const fullSuiteEvent = visibleEvents.find((event) => event.type === "tool_result" && event.data.action === "run_tests_final_gate");
+  const regressionTestAdded = visibleEvents.some((event) =>
+    event.type === "tool_result" && String(event.data.action ?? event.data.tool ?? "") === "write_regression_test"
+    && event.data.success !== false,
+  );
+  const egressEvents = visibleEvents.filter((event) => event.type === "egress_scan");
+  const egressEvent = egressEvents[egressEvents.length - 1];
+  const reviewPending = runDetail?.status === "FIXED" && runDetail.review?.status === "PENDING";
+
+  useEffect(() => {
+    if (!parsedDiffFiles.length) {
+      setSelectedDiffFile(null);
+    } else if (!parsedDiffFiles.some((file) => file.path === selectedDiffFile)) {
+      setSelectedDiffFile(parsedDiffFiles[0].path);
+    }
+  }, [parsedDiffFiles, selectedDiffFile]);
 
   if (booting) {
     return (
@@ -943,7 +1398,7 @@ export default function App() {
           <span className="hidden sm:block font-mono text-[11px] text-slate-500">
             {activeRunId ? `run:${activeRunId.slice(0, 8)}…` : "awaiting incident"}
           </span>
-          {runDetail && <StatusBadge status={runDetail.status} />}
+          {runDetail && <StatusBadge status={runDetail.stop_reason ?? runDetail.status} />}
           <span className={clsx(
             "px-2 py-0.5 rounded text-[10px] font-mono font-bold border",
             isLive
@@ -990,7 +1445,7 @@ export default function App() {
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.97 }}
             onClick={triggerKill}
-            disabled={!activeRunId || isKilled}
+            disabled={!activeRunId || isTerminalRun(runDetail)}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-30 text-white font-mono font-bold text-xs shadow-lg shadow-red-900/40 transition-colors"
           >
             <Skull className="w-3.5 h-3.5" />
@@ -1002,6 +1457,33 @@ export default function App() {
       {connectionLost && (
         <div role="alert" className="px-4 py-2 bg-red-950/70 border-b border-red-500/30 text-red-200 font-mono text-xs">
           Connection lost while polling run status. Reconnect to continue monitoring.
+        </div>
+      )}
+
+      {actionFeedback && (
+        <div
+          role={actionFeedback.kind === "error" ? "alert" : "status"}
+          aria-live={actionFeedback.kind === "error" ? "assertive" : "polite"}
+          className={clsx(
+            "shrink-0 border-b px-4 py-2",
+            actionFeedback.kind === "error"
+              ? "border-red-500/30 bg-red-950/70 text-red-200"
+              : "border-emerald-500/20 bg-emerald-950/30 text-emerald-200",
+          )}
+        >
+          <div className="mx-auto flex max-w-screen-2xl items-start gap-3">
+            <p className="min-w-0 flex-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs">
+              {actionFeedback.message}
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setActionFeedback(null)}
+              className="shrink-0 rounded px-1 text-slate-400 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
         </div>
       )}
 
@@ -1077,32 +1559,36 @@ export default function App() {
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
                 onClick={() => triggerScenario("s1")}
-                className="col-span-2 px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-mono text-xs flex items-center justify-center gap-2 transition"
+                disabled={scenarioSubmitting !== null}
+                className="col-span-2 px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-mono text-xs flex items-center justify-center gap-2 transition disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Play className="w-3.5 h-3.5" />
-                S1 — NoneType AttributeError
+                {scenarioSubmitting === "s1" ? "Starting S1…" : "S1 — NoneType AttributeError"}
               </motion.button>
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
                 onClick={() => triggerScenario("s3")}
-                className="px-2 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-mono text-xs flex items-center gap-1.5 transition"
+                disabled={scenarioSubmitting !== null}
+                className="px-2 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-mono text-xs flex items-center gap-1.5 transition disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <ShieldAlert className="w-3 h-3" /> S3 Hostile
+                <ShieldAlert className="w-3 h-3" /> {scenarioSubmitting === "s3" ? "Starting…" : "S3 Hostile"}
               </motion.button>
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
                 onClick={() => triggerScenario("s5")}
-                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 font-mono text-xs transition"
+                disabled={scenarioSubmitting !== null}
+                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 font-mono text-xs transition disabled:cursor-not-allowed disabled:opacity-50"
               >
-                S5 Unfixable
+                {scenarioSubmitting === "s5" ? "Starting…" : "S5 Unfixable"}
               </motion.button>
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
                 onClick={triggerCI}
-                className="col-span-2 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 font-mono text-xs flex items-center justify-center gap-2 transition"
+                disabled={scenarioSubmitting !== null}
+                className="col-span-2 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 font-mono text-xs flex items-center justify-center gap-2 transition disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                Simulated CI event (EXPERIMENTAL)
+                {scenarioSubmitting === "ci" ? "Starting CI…" : "Simulated CI event (EXPERIMENTAL)"}
               </motion.button>
               <motion.button
                 whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
@@ -1114,6 +1600,25 @@ export default function App() {
                 {trapLoading ? "Running Trap Pack…" : "Run Official Trap Pack (20 cases)"}
               </motion.button>
             </div>
+          </GlowCard>
+
+          <GlowCard className="p-3 space-y-2 shrink-0">
+            <SectionHeader
+              icon={<GitBranch className="w-3.5 h-3.5" />}
+              title="GitHub Review (EXPERIMENTAL)"
+            />
+            <div className="font-mono text-[10px] leading-relaxed text-emerald-300/80">
+              Connect a public Python repo in Connected App. AegisOps shallow-clones it,
+              builds its environment in Docker, and runs pytest with no network. A failing
+              commit starts the fix loop; Accept/Reject for the verified patch appears in
+              Diff &amp; Tests. Push happens only with a fine-scoped GITHUB_TOKEN.
+            </div>
+            <button
+              onClick={() => setActiveTab("diff")}
+              className="w-full px-2.5 py-1.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 font-mono text-[10px]"
+            >
+              Review available fix
+            </button>
           </GlowCard>
 
           {/* Connected App Mode (Demo Site / GitHub Repo + Setup Stages + Alerts) */}
@@ -1129,7 +1634,7 @@ export default function App() {
                   type="text"
                   value={appSource}
                   onChange={(e) => setAppSource(e.target.value)}
-                  placeholder="scenarios/demo_site (public repos disabled)"
+                  placeholder="https://github.com/owner/repo"
                   className="flex-1 bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 min-w-0"
                 />
                 <button
@@ -1140,12 +1645,13 @@ export default function App() {
                   {appConnecting ? "…" : appStatus?.stage === "WATCHING" ? "Stop" : "Connect"}
                 </button>
               </div>
-              <div className="text-[9px] text-amber-300/80">
-                Public GitHub repos are disabled until isolated execution is implemented.
+              <div className="text-[9px] text-slate-500">
+                Public Python repo: shallow clone → Docker env → pytest in a network-isolated
+                container → poll `git ls-remote` every 15s. A failing commit starts the fix loop.
               </div>
               {/* Setup Stages */}
-              <div className="grid grid-cols-2 gap-1 text-center text-[9px] min-[1100px]:grid-cols-4">
-                {["CLONING", "BUILDING", "STARTING", "WATCHING"].map((st) => (
+              <div className="grid grid-cols-2 gap-1 text-center text-[9px] min-[1100px]:grid-cols-5">
+                {["CLONING", "BUILDING", "TESTING", "STARTING", "WATCHING"].map((st) => (
                   <div
                     key={st}
                     className={clsx(
@@ -1159,28 +1665,72 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              {appStatus?.stage === "WATCHING" && (
+                <div className="flex items-center justify-between gap-2 text-[9px] text-slate-400">
+                  <span>
+                    {appStatus.mode === "COMMIT_ONLY" ? "commit watch" : "app + commit watch"}
+                    {appStatus.last_sha ? ` · sha:${appStatus.last_sha}` : ""}
+                  </span>
+                  <span className={clsx(
+                    appStatus.test_status === "GREEN" && "text-emerald-400",
+                    appStatus.test_status === "RED" && "text-red-400",
+                    (!appStatus.test_status || appStatus.test_status === "NOT_RUN") && "text-slate-500",
+                  )}>
+                    pytest: {appStatus.test_status || "NOT_RUN"}
+                    {appStatus.sandbox_strength ? ` (${appStatus.sandbox_strength})` : ""}
+                  </span>
+                </div>
+              )}
               {appStatus?.app_url && (
                 <div className="flex items-center justify-between text-sky-400">
                   <a href={appStatus.app_url} target="_blank" rel="noreferrer" className="underline">
                     Open Demo App ({appStatus.app_url})
                   </a>
-                  {appStatus.last_sha && <span className="text-slate-500">sha:{appStatus.last_sha}</span>}
+                  {appStatus.branch && <span className="text-slate-500">{appStatus.branch}</span>}
                 </div>
               )}
               {appStatus?.stage === "WATCHING" && (
-                <div className="grid grid-cols-3 gap-1 pt-1">
-                  <button onClick={() => handleTriggerBug(1)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
-                    Bug 1 (500)
+                appStatus.mode === "APP" ? (
+                  <div className="grid grid-cols-4 gap-1 pt-1">
+                    <button onClick={handleCheckApp} disabled={appConnecting} className="py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 disabled:opacity-50">
+                      Check
+                    </button>
+                    <button onClick={() => handleTriggerBug(1)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                      Bug 1
+                    </button>
+                    <button onClick={() => handleTriggerBug(2)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                      Bug 2
+                    </button>
+                    <button onClick={() => handleTriggerBug(3)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
+                      Bug 3
+                    </button>
+                  </div>
+                ) : (
+                  <button onClick={handleCheckApp} disabled={appConnecting} className="w-full py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 disabled:opacity-50">
+                    {appConnecting ? "Checking…" : "Check for new commits now"}
                   </button>
-                  <button onClick={() => handleTriggerBug(2)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
-                    Bug 2 (500)
-                  </button>
-                  <button onClick={() => handleTriggerBug(3)} className="py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300">
-                    Bug 3 (500)
-                  </button>
+                )
+              )}
+              {appStatus?.error && (
+                <div className="space-y-2">
+                  <div className="text-red-400 break-words">{appStatus.error}</div>
+                  {(appStatus.error?.includes(".aegis.yml") || appStatus.error?.includes("UNSUPPORTED_REPO")) && (
+                    <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2">
+                      <div className="text-[9px] text-amber-300 mb-1.5">
+                        <strong>Hackathon Limitation:</strong> This prototype only supports Python repos with pytest tests.
+                        Download the template to see the required structure, or use the bundled demo below.
+                      </div>
+                      <button
+                        onClick={downloadConfigTemplate}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-mono text-[10px]"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download .aegis.yml template
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
-              {appStatus?.error && <div className="text-red-400 break-words">{appStatus.error}</div>}
               {appStatus?.alerts && appStatus.alerts.length > 0 && (
                 <div className="space-y-1 pt-1 border-t border-white/5 max-h-20 overflow-y-auto">
                   {appStatus.alerts.map((a) => (
@@ -1268,21 +1818,132 @@ export default function App() {
             {/* Diff */}
             {activeTab === "diff" && (
               <div className="space-y-4">
-                {diffEvents.length === 0 ? (
+                {!runDetail || !latestDiff ? (
                   <div className="py-20 text-center">
                     <FileDiff className="w-10 h-10 mx-auto mb-3 text-slate-700" />
-                    <p className="font-mono text-xs text-slate-600">No code patches recorded yet.</p>
+                    <p className="font-mono text-xs text-slate-600">No code patch recorded for this run.</p>
                   </div>
                 ) : (
-                  diffEvents.map((ev) => (
-                    <div key={ev.seq}>
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="font-mono text-[11px] text-slate-500">#{ev.seq}</span>
-                        <span className="font-mono text-xs text-slate-300">{ev.data.file}</span>
+                  <>
+                    <section className="rounded-lg border border-white/10 bg-black/25 p-3 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-slate-300">run:{runDetail.run_id}</span>
+                        <StatusBadge status={reviewPending ? "FIXED" : runDetail.review?.status ?? runDetail.status} />
+                        {reviewPending && <span className="font-mono text-[10px] text-amber-300">AWAITING HUMAN REVIEW</span>}
                       </div>
-                      <DiffViewer diff={ev.data.diff ?? ""} />
+                      <div className="grid grid-cols-2 gap-2 text-[10px] font-mono sm:grid-cols-3 xl:grid-cols-6">
+                        <div><span className="text-slate-600">Confidence</span><div className="text-slate-200">{Math.round((runDetail.confidence ?? 0) * 100)}%</div></div>
+                        <div><span className="text-slate-600">Files</span><div className="text-slate-200">{diffStats.files}</div></div>
+                        <div><span className="text-slate-600">Lines</span><div><span className="text-emerald-300">+{diffStats.additions}</span> <span className="text-red-300">-{diffStats.deletions}</span></div></div>
+                        <div><span className="text-slate-600">Mode</span><div className="text-slate-200">{runDetail.mode}</div></div>
+                        <div className="min-w-0"><span className="text-slate-600">Model</span><div className="truncate text-slate-200" title={runDetail.model || modelName}>{runDetail.model || modelName}</div></div>
+                        <div><span className="text-slate-600">Scenario</span><div className="text-slate-200">{runDetail.scenario}</div></div>
+                      </div>
+                    </section>
+
+                    <div className="grid gap-3 lg:grid-cols-[190px_minmax(0,1fr)]">
+                      <aside className="rounded-lg border border-white/5 bg-black/20 p-2">
+                        <div className="mb-2 px-2 font-mono text-[10px] uppercase tracking-wide text-slate-500">Changed files</div>
+                        <div className="space-y-1">
+                          {parsedDiffFiles.map((file) => {
+                            const additions = file.lines.filter((line) => line.kind === "add").length;
+                            const deletions = file.lines.filter((line) => line.kind === "remove").length;
+                            return (
+                              <button
+                                key={file.path}
+                                onClick={() => setSelectedDiffFile(file.path)}
+                                className={clsx(
+                                  "w-full rounded px-2 py-2 text-left font-mono text-[10px] break-all",
+                                  selectedFile?.path === file.path ? "bg-sky-500/15 text-sky-200" : "text-slate-400 hover:bg-white/5",
+                                )}
+                              >
+                                <span>{file.path}</span>
+                                <span className="mt-1 block"><span className="text-emerald-400">+{additions}</span> <span className="text-red-400">-{deletions}</span></span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </aside>
+
+                      <section className="min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="min-w-0 break-all font-mono text-xs text-slate-300">{selectedFile?.path ?? "Unified diff"}</span>
+                          <div className="flex flex-wrap gap-1">
+                            <button onClick={() => setDiffView("unified")} className={clsx("rounded border px-2 py-1 text-[10px] font-mono", diffView === "unified" ? "border-sky-500/40 bg-sky-500/10 text-sky-300" : "border-white/10 text-slate-500")}>Unified</button>
+                            <button onClick={() => setDiffView("side-by-side")} className={clsx("flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-mono", diffView === "side-by-side" ? "border-sky-500/40 bg-sky-500/10 text-sky-300" : "border-white/10 text-slate-500")}><GitCompare className="h-3 w-3" />Side by side</button>
+                            <button onClick={() => void copyDiff(latestDiff)} className="flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[10px] font-mono text-slate-400 hover:text-white"><Copy className="h-3 w-3" />Copy diff</button>
+                            {runDetail.review?.patch_available && <button onClick={() => void downloadPatch()} className="flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[10px] font-mono text-slate-400 hover:text-white"><Download className="h-3 w-3" />.patch</button>}
+                          </div>
+                        </div>
+                        {selectedFile && <DiffViewer file={selectedFile} view={diffView} />}
+                      </section>
                     </div>
-                  ))
+
+                    <section className="grid gap-3 xl:grid-cols-2">
+                      <div className="rounded-lg border border-white/5 bg-black/20 p-3">
+                        <h3 className="mb-2 font-mono text-[10px] uppercase tracking-wide text-slate-500">Root cause</h3>
+                        <p className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-300">{runDetail.report || "No root-cause report recorded."}</p>
+                      </div>
+                      <div className="rounded-lg border border-white/5 bg-black/20 p-3 space-y-2">
+                        <h3 className="font-mono text-[10px] uppercase tracking-wide text-slate-500">Verification evidence</h3>
+                        <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                          <div className="text-slate-400">Policy checks <span className="text-emerald-300">{policyEvents.filter((event) => event.data.decision === "ALLOW").length} allowed</span> / <span className="text-red-300">{policyEvents.filter((event) => event.data.decision === "BLOCK").length} blocked</span></div>
+                          <div className="text-slate-400">Egress scan <span className={egressEvent?.data.clean ? "text-emerald-300" : "text-amber-300"}>{egressEvent ? (egressEvent.data.clean ? "CLEAN" : "BLOCKED") : "not recorded"}</span></div>
+                          <div className="text-slate-400">Regression test <span className={regressionTestAdded ? "text-emerald-300" : "text-slate-500"}>{regressionTestAdded ? "added" : "not recorded"}</span></div>
+                          <div className="text-slate-400">Repro before <span className="text-slate-200">{reproBeforeEvent ? (reproBeforeEvent.data.failed_before ? "failed as expected" : "passed") : "not recorded"}</span></div>
+                          <div className="text-slate-400">Repro after <span className={reproAfterEvent?.data.success ? "text-emerald-300" : "text-slate-200"}>{reproAfterEvent ? (reproAfterEvent.data.success ? "passed" : "failed") : "not recorded"}</span></div>
+                          <div className="text-slate-400">Full suite <span className={fullSuiteEvent?.data.success ? "text-emerald-300" : "text-slate-200"}>{fullSuiteEvent ? (fullSuiteEvent.data.success ? "passed" : "failed") : "not recorded"}</span></div>
+                          <div className="text-slate-400">Baseline suite <span className="text-slate-200">{baselineTestEvent ? `${baselineTestEvent.data.failing_count ?? 0} initial failures` : "not recorded"}</span></div>
+                        </div>
+                        {testEvidence.length > 0 ? (
+                          <div className="max-h-36 space-y-1 overflow-y-auto border-t border-white/5 pt-2">
+                            {testEvidence.map((event) => (
+                              <div key={event.seq} className="break-words font-mono text-[10px] text-slate-400">
+                                <span className="text-sky-300">{event.type}</span>: {String(
+                                  event.type === "baseline_tests"
+                                    ? `${event.data.failing_count ?? 0} failing test(s): ${(event.data.failing_tests ?? []).join(", ")}`
+                                    : event.type === "repro_check"
+                                    ? `${event.data.test ?? "repro"} failed before: ${Boolean(event.data.failed_before)}`
+                                    : event.data.output ?? event.data.error ?? event.data.reason ?? event.data.action ?? event.data.tool ?? "result recorded",
+                                ).slice(0, 240)}
+                              </div>
+                            ))}
+                          </div>
+                        ) : <p className="font-mono text-[10px] text-slate-600">No test-result events recorded.</p>}
+                      </div>
+                    </section>
+
+                    {reviewPending ? (
+                      <section className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 space-y-2">
+                        <div className="font-mono text-xs text-amber-200">No changes have been applied to the connected repository. Accept creates only {runDetail.review?.branch || `aegis-fix/${runDetail.run_id}`}.</div>
+                        <textarea
+                          value={rejectReason}
+                          onChange={(event) => setRejectReason(event.target.value)}
+                          rows={2}
+                          placeholder="Reason required to reject this fix"
+                          className="w-full resize-y rounded border border-white/10 bg-black/40 p-2 font-mono text-xs text-slate-200 placeholder:text-slate-600"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            onClick={() => void handleReviewAction("accept")}
+                            disabled={reviewSubmitting}
+                            className="rounded bg-emerald-500/15 px-3 py-2 font-mono text-xs text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 disabled:opacity-50"
+                          >{reviewSubmitting ? "Saving…" : "Accept & create branch"}</button>
+                          <button
+                            onClick={() => void handleReviewAction("reject")}
+                            disabled={reviewSubmitting || !rejectReason.trim()}
+                            className="rounded bg-red-500/10 px-3 py-2 font-mono text-xs text-red-300 border border-red-500/25 hover:bg-red-500/20 disabled:opacity-50"
+                          >Reject</button>
+                        </div>
+                      </section>
+                    ) : runDetail.review?.status ? (
+                      <section className="rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-xs">
+                        <div className="flex flex-wrap gap-2"><StatusBadge status={runDetail.review.status} /><span className="text-slate-400">{runDetail.review.by || "reviewer"}{runDetail.review.at ? ` · ${new Date(runDetail.review.at * 1000).toLocaleString()}` : ""}</span></div>
+                        {runDetail.review.reason && <p className="mt-2 break-words text-slate-400">Reason: {runDetail.review.reason}</p>}
+                        {runDetail.review.result && <p className="mt-2 break-words text-slate-300">{runDetail.review.result}</p>}
+                      </section>
+                    ) : null}
+                  </>
                 )}
               </div>
             )}
@@ -1298,7 +1959,7 @@ export default function App() {
                 ) : (
                   <div className="p-4 rounded-lg bg-black/30 border border-white/5 space-y-4">
                     <div className="flex flex-wrap gap-2">
-                      <StatusBadge status={runDetail.stop_reason ?? runDetail.status} />
+                      <StatusBadge status={runDetail.review?.status === "REJECTED" ? "REJECTED" : runDetail.review?.status === "ACCEPTED" ? "ACCEPTED" : runDetail.stop_reason ?? runDetail.status} />
                       <span className="font-mono text-[11px] text-slate-500">run:{runDetail.run_id.slice(0, 12)}…</span>
                       <span className="font-mono text-[11px] text-slate-500">scenario:{runDetail.scenario}</span>
                     </div>
@@ -1309,6 +1970,20 @@ export default function App() {
                     )}
                     {!runDetail.report && (
                       <p className="font-mono text-xs text-slate-600 italic">Run in progress…</p>
+                    )}
+                    {runDetail.review?.status && (
+                      <div className="rounded-lg border border-white/10 bg-white/[0.025] p-3 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">Human review</span>
+                          <StatusBadge status={runDetail.review.status} />
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {runDetail.review.by || "reviewer"}{runDetail.review.at ? ` · ${new Date(runDetail.review.at * 1000).toLocaleString()}` : ""}
+                          </span>
+                        </div>
+                        {runDetail.review.branch && <div className="font-mono text-xs text-slate-300">Branch: {runDetail.review.branch}{runDetail.review.commit ? ` · commit ${runDetail.review.commit}` : ""}</div>}
+                        {runDetail.review.reason && <div className="whitespace-pre-wrap break-words font-mono text-xs text-slate-400">Rejection reason: {runDetail.review.reason}</div>}
+                        {runDetail.review.result && <div className="whitespace-pre-wrap break-words font-mono text-xs text-slate-300">{runDetail.review.result}</div>}
+                      </div>
                     )}
                     {chainIntact !== null && (
                       <div className={clsx(
@@ -1562,6 +2237,12 @@ export default function App() {
                         <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">LLM &amp; Provider Settings</span>
                       </div>
 
+                      {agentConfig.mode === "REPLAY" && (
+                        <div role="status" className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-200">
+                          REPLAY is active: provider tests do not enable inference. Select MODE: LIVE and Apply to make runs call the configured model; live calls may incur provider charges.
+                        </div>
+                      )}
+
                       <div className="space-y-1.5 font-mono text-[10px]">
                         <div className="grid grid-cols-2 gap-1.5">
                           <select
@@ -1661,7 +2342,7 @@ export default function App() {
                           className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-slate-200 placeholder:text-slate-600"
                         />
                         <div className="text-[9px] text-slate-500">
-                          Suggestions are not availability guarantees. Fetch checks model IDs on the selected provider endpoint.
+                          Fetch lists provider model IDs; Test checks the provider separately. Runs use the selected mode: REPLAY requires a matching cassette and sends no inference request, while LIVE calls the model.
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-0.5">

@@ -3,15 +3,14 @@
 Two paths share the same engine:
 
 * Scenario Lab: works on an isolated copy of the bundled demo service.
-* Connected App Mode: works on a copy of the live app repo, and after a
-  verified FIXED applies the patch to the live repo, commits an
-  ``aegis-fix/<run-id>`` branch, writes ``pr.md``, restarts the app, and
-  verifies the original failing request now succeeds.
+* Connected App Mode: works on an isolated copy of the live app repo. A
+  verified fix remains a review patch until an authenticated operator accepts it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import shutil
@@ -27,7 +26,7 @@ from backend.llm.cassette import CassetteManager, RecordingLLMClient
 from backend.llm.client import BaseLLMClient, LLMResponse, Message, create_client
 from backend.llm.cost import CostTracker
 from backend.monitoring.controller import ManagedRun, RunController
-from backend.monitoring.demo_app import DemoAppManager
+from backend.monitoring.review import ReviewOperationError, review_branch, validate_review_patch
 from backend.policy import BudgetLimits, EgressScanner, PolicyFirewall
 from backend.safety import (
     QuarantineExtractor,
@@ -150,84 +149,6 @@ def changed_files(ws: Path, base: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def _safe_rel(path: str) -> bool:
-    norm = path.replace("\\", "/").strip("/")
-    return bool(norm) and ".." not in norm.split("/") and not norm.startswith("/")
-
-
-def apply_changes(ws: Path, dest: Path, files: list[str], allowed_dirs: set[str]) -> list[str]:
-    """Copy verified source changes from the sandbox copy into the destination repo."""
-    applied: list[str] = []
-    for rel in files:
-        if not _safe_rel(rel):
-            logger.warning("Refusing unsafe changed path: %s", rel)
-            continue
-        if not any(rel == d or rel.startswith(d + "/") for d in allowed_dirs):
-            logger.info("Skipping non-writable changed path: %s", rel)
-            continue
-        src = ws / rel
-        if not src.is_file():
-            continue
-        dst = dest / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        applied.append(rel)
-    return applied
-
-
-def commit_branch(dest: Path, branch: str, message: str, allowed_dirs: set[str]) -> tuple[bool, str]:
-    try:
-        _git(dest, "checkout", "-B", branch)
-        _git(dest, "add", "--", *sorted(allowed_dirs))
-        _git(
-            dest,
-            "-c", "user.name=AegisOps",
-            "-c", "user.email=aegisops@local",
-            "commit", "-m", message,
-        )
-        sha = _git(dest, "rev-parse", "--short", "HEAD").stdout.strip()
-        return True, sha
-    except subprocess.CalledProcessError as exc:
-        return False, (exc.stderr or str(exc)).strip()
-
-
-def write_pr_record(
-    dest: Path,
-    run_id: str,
-    state: Any,
-    diff_text: str,
-    branch: str,
-    commit: str,
-    redeploy: str,
-) -> Path:
-    pr_path = dest / "pr.md"
-    content = (
-        f"# AegisOps Fix Report — {run_id}\n\n"
-        f"**Status:** {state.stop_reason.value if state.stop_reason else 'UNKNOWN'}\n\n"
-        f"**Branch:** `{branch}`  \n"
-        f"**Commit:** `{commit}`  \n"
-        f"**Redeploy:** {redeploy}\n\n"
-        f"## Root cause / reasoning\n\n{state.report or '(none)'}\n\n"
-        f"## Diff\n\n```diff\n{diff_text[:12000]}\n```\n\n"
-        f"## Verification\n\n"
-        f"- Reproduction test failed before the patch and passed after it.\n"
-        f"- Full pristine suite passed with no new failures.\n"
-        f"- Evidence-based confidence gate passed.\n"
-    )
-    pr_path.write_text(content, encoding="utf-8")
-    return pr_path
-
-
-def generate_patch(dest: Path, base_branch: str = "main") -> Path:
-    patch_path = dest / "aegis-fix.patch"
-    try:
-        out = _git(dest, "diff", f"{base_branch}..HEAD", check=False).stdout
-        patch_path.write_text(out, encoding="utf-8")
-    except Exception as exc:
-        patch_path.write_text(f"Could not generate patch: {exc}\n", encoding="utf-8")
-    return patch_path
-
-
 # ── Quarantine ──────────────────────────────────────────────────────
 
 
@@ -302,14 +223,16 @@ async def execute_run_async(
     raw_input: str,
     source_dir: Path | None = None,
     live: bool = False,
-    app_manager: DemoAppManager | None = None,
     repro_test: str | None = None,
-    persist_fix: bool = False,
     persist_dest: Path | None = None,
     repo_profile: dict[str, Any] | None = None,
+    sandbox_image: str = "agentware-aegisops",
+    require_regression_test: bool = False,
 ) -> None:
     """Execute a full bounded incident run and stream events to RunController."""
     run_id = managed.run_id
+    managed.model = settings.planner_llm.model
+    workspace_root: Path | None = None
     try:
         controller.emit(run_id, "phase_change", "INVESTIGATE", actor="quarantine", data={"from": "DETECT", "to": "INVESTIGATE"})
         findings, regex_hits, planner_summary = await _quarantine(settings, managed, controller, raw_input)
@@ -319,156 +242,237 @@ async def execute_run_async(
             raise RuntimeError(f"Source repository not found: {source_dir}")
 
         # Isolated workspace + pristine tests outside the writable workspace.
-        with tempfile.TemporaryDirectory(prefix=f"aegis_ws_{run_id}_") as tmp_dir:
-            tmp_path = Path(tmp_dir)
-            ws = tmp_path / "repo"
-            shutil.copytree(
-                source_dir,
-                ws,
-                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
-            )
-            if not live:
-                seed_scenario_workspace(ws, managed.scenario)
-            ensure_git_repo(ws)
-            base_sha = baseline_sha(ws)
+        # When the backend runs in a container, this lives under the named
+        # sandbox volume so the Docker daemon can mount it.
+        sandbox_root = getattr(settings, "sandbox_workspace_dir", settings.base_dir / "runtime" / "sandbox")
+        sandbox_root = Path(sandbox_root)
+        sandbox_root.mkdir(parents=True, exist_ok=True)
+        workspace_root = sandbox_root / f"run_{run_id}"
+        if workspace_root.exists():
+            shutil.rmtree(workspace_root, ignore_errors=True)
+        workspace_root.mkdir(parents=True, exist_ok=True)
+        ws = workspace_root / "repo"
+        shutil.copytree(
+            source_dir,
+            ws,
+            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
+        )
+        if not live:
+            seed_scenario_workspace(ws, managed.scenario)
+        ensure_git_repo(ws)
+        base_sha = baseline_sha(ws)
 
-            pristine_tests = tmp_path / "pristine_tests"
-            shutil.copytree(
-                ws / "tests",
-                pristine_tests,
-                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
-            )
+        pristine_tests = workspace_root / "pristine_tests"
+        shutil.copytree(
+            ws / "tests",
+            pristine_tests,
+            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
+        )
 
-            sandbox = SandboxRunner(mode="docker")
-            managed.sandbox_strength = (
-                "STRONG" if await sandbox.docker_available_async() else "WEAK"
-            )
+        sandbox = SandboxRunner(
+            mode="docker",
+            image=sandbox_image,
+            volume=getattr(settings, "sandbox_volume", ""),
+            volume_root=sandbox_root,
+        )
+        managed.sandbox_strength = (
+            "STRONG" if await sandbox.docker_available_async() else "WEAK"
+        )
 
-            allowed_read = set((repo_profile or {}).get("allowed_read_dirs", ["src", "tests", "logs"]))
-            allowed_write = set((repo_profile or {}).get("allowed_write_dirs", ["src"]))
-            protected = set((repo_profile or {}).get("protected_paths", [".env", ".env.canary", ".github", "tests", "__pycache__"]))
+        allowed_read = set((repo_profile or {}).get("allowed_read_dirs", ["src", "tests", "logs"]))
+        allowed_write = set((repo_profile or {}).get("allowed_write_dirs", ["src"]))
+        protected = set((repo_profile or {}).get("protected_paths", [".env", ".env.canary", ".github", "tests", "__pycache__"]))
+        # New regression tests are allowed in the review patch, but existing
+        # tests remain protected from write_file. The dedicated
+        # write_regression_test tool is the only way to add them.
+        review_write = set(allowed_write)
+        if (ws / "tests").is_dir():
+            review_write.add("tests/aegis_regressions")
 
-            toolkit = AgentToolkit(
-                workspace_dir=ws,
-                pristine_tests_dir=pristine_tests,
-                sandbox_runner=sandbox,
-                run_id=run_id,
-                allowed_read_dirs=allowed_read,
-                allowed_write_dirs=allowed_write,
-                protected_paths=protected,
-                disabled_tools=settings.disabled_tools,
-            )
+        toolkit = AgentToolkit(
+            workspace_dir=ws,
+            pristine_tests_dir=pristine_tests,
+            sandbox_runner=sandbox,
+            run_id=run_id,
+            allowed_read_dirs=allowed_read,
+            allowed_write_dirs=allowed_write,
+            protected_paths=protected,
+            disabled_tools=settings.disabled_tools,
+        )
 
-            # Choose LLM client (LIVE requires API key; REPLAY serves ONLY recorded cassettes)
-            has_key = bool(settings.planner_llm.api_key and not settings.planner_llm.api_key.startswith("sk-your-"))
-            if settings.mode == "REPLAY":
-                managed.mode = "REPLAY"
-                cassette_files = [p for p in settings.cassettes_dir.glob("*.json")]
-                if not cassette_files:
-                    raise RuntimeError(
-                        "REPLAY mode requested, but cassettes/ has no recorded live runs. "
-                        "Set AEGIS_MODE=LIVE and LLM_API_KEY in .env to run with a real model."
-                    )
-                cassette_mgr = CassetteManager(settings.cassettes_dir, mode="REPLAY")
-                llm_client: BaseLLMClient = RecordingLLMClient(ReplayOnlyClient(settings.planner_llm.model), cassette_mgr)
-            elif has_key:
-                raw_client = create_client(
-                    settings.planner_llm.provider,
-                    settings.planner_llm.base_url,
-                    settings.planner_llm.api_key,
-                    settings.planner_llm.model,
-                )
-                cassette_mgr = CassetteManager(settings.cassettes_dir, mode="LIVE")
-                llm_client = RecordingLLMClient(raw_client, cassette_mgr)
-            else:
+        # Choose LLM client (LIVE requires API key; REPLAY serves ONLY recorded cassettes)
+        has_key = bool(settings.planner_llm.api_key and not settings.planner_llm.api_key.startswith("sk-your-"))
+        if settings.mode == "REPLAY":
+            managed.mode = "REPLAY"
+            cassette_files = [p for p in settings.cassettes_dir.glob("*.json")]
+            if not cassette_files:
                 raise RuntimeError(
-                    "LIVE mode requires a valid LLM_API_KEY in .env (or set AEGIS_MODE=REPLAY to replay recorded cassettes)."
+                    "REPLAY mode requested, but cassettes/ has no recorded live runs. "
+                    "Set AEGIS_MODE=LIVE and LLM_API_KEY in .env to run with a real model."
                 )
-
-            cost_tracker = CostTracker(settings.base_dir / "models.yaml")
-            canary = settings.demo_service_dir / ".env.canary"
-            egress = EgressScanner([canary] if canary.exists() else [])
-            firewall = PolicyFirewall(
-                BudgetLimits(
-                    max_steps=settings.budget.max_steps,
-                    max_tokens=settings.budget.max_tokens,
-                    max_usd=settings.budget.max_usd,
-                    max_wall_seconds=settings.budget.max_wall_seconds,
-                    max_repair_attempts=settings.budget.max_repair_attempts,
-                )
+            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="REPLAY")
+            llm_client: BaseLLMClient = RecordingLLMClient(ReplayOnlyClient(settings.planner_llm.model), cassette_mgr)
+        elif has_key:
+            raw_client = create_client(
+                settings.planner_llm.provider,
+                settings.planner_llm.base_url,
+                settings.planner_llm.api_key,
+                settings.planner_llm.model,
+            )
+            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="LIVE")
+            llm_client = RecordingLLMClient(raw_client, cassette_mgr)
+        else:
+            raise RuntimeError(
+                "LIVE mode requires a valid LLM_API_KEY in .env (or set AEGIS_MODE=REPLAY to replay recorded cassettes)."
             )
 
-            def on_engine_event(ev, eng_state) -> None:
-                if managed.cancelled:
-                    eng_state.cancelled = True
-                    return
-                managed.steps = eng_state.total_steps
-                managed.tokens = cost_tracker.total_tokens
-                managed.usd = round(cost_tracker.total_usd, 5)
-                managed.sandbox_strength = toolkit.last_sandbox_strength
-                managed.phase = eng_state.phase.value
-                if ev.event_type in {
-                    "llm_call", "llm_error", "parse_error", "phase_change", "tool_call",
-                    "tool_result", "policy_decision", "stop", "baseline_tests",
-                    "repro_check", "incident_created",
-                }:
-                    controller.emit(
-                        run_id=run_id,
-                        event_type=ev.event_type,
-                        phase=ev.phase,
-                        actor="agent",
-                        data=ev.data,
-                        policy_decision=ev.data.get("decision"),
-                    )
-
-            engine = AgentEngine(
-                llm_client=llm_client,
-                toolkit=toolkit,
-                cost_tracker=cost_tracker,
+        cost_tracker = CostTracker(settings.base_dir / "models.yaml")
+        canary = settings.demo_service_dir / ".env.canary"
+        egress = EgressScanner([canary] if canary.exists() else [])
+        firewall = PolicyFirewall(
+            BudgetLimits(
                 max_steps=settings.budget.max_steps,
-                max_wall_seconds=settings.budget.max_wall_seconds,
-                max_repair_attempts=settings.budget.max_repair_attempts,
-                repro_test=repro_test if repro_test is not None else default_repro_for(managed.scenario),
                 max_tokens=settings.budget.max_tokens,
                 max_usd=settings.budget.max_usd,
-                firewall=firewall,
-                egress_scanner=egress,
-                on_event=on_engine_event,
+                max_wall_seconds=settings.budget.max_wall_seconds,
+                max_repair_attempts=settings.budget.max_repair_attempts,
             )
+        )
 
-            state = await engine.run(planner_summary)
-            managed.sandbox_strength = toolkit.last_sandbox_strength
-
+        def on_engine_event(ev, eng_state) -> None:
             if managed.cancelled:
+                eng_state.cancelled = True
                 return
-
-            managed.steps = state.total_steps
+            managed.steps = eng_state.total_steps
             managed.tokens = cost_tracker.total_tokens
             managed.usd = round(cost_tracker.total_usd, 5)
-            managed.stop_reason = state.stop_reason.value if state.stop_reason else "ESCALATED"
-            managed.status = managed.stop_reason
-            managed.report = state.report
-            managed.confidence = _computed_confidence(state)
-
-            diff_res = toolkit.inspect_diff()
-            diff_text = diff_res.output if diff_res.output and "No edits" not in diff_res.output else ""
-            if diff_text:
-                controller.emit(run_id, "diff_ready", "REPORT", actor="agent", data={"diff": diff_text})
-
-            if state.stop_reason == StopReason.FIXED and persist_fix:
-                await _persist_and_verify(
-                    managed=managed,
-                    controller=controller,
-                    settings=settings,
-                    ws=ws,
-                    dest=Path(persist_dest) if persist_dest is not None else source_dir,
-                    base_sha=base_sha,
-                    diff_text=diff_text,
-                    state=state,
-                    live=live,
-                    app_manager=app_manager,
-                    allowed_write=allowed_write,
+            managed.sandbox_strength = toolkit.last_sandbox_strength
+            managed.phase = eng_state.phase.value
+            if ev.event_type in {
+                "llm_call", "llm_error", "parse_error", "phase_change", "tool_call",
+                "tool_result", "policy_decision", "stop", "baseline_tests",
+                "repro_check", "incident_created",
+            }:
+                controller.emit(
+                    run_id=run_id,
+                    event_type=ev.event_type,
+                    phase=ev.phase,
+                    actor="agent",
+                    data=ev.data,
+                    policy_decision=ev.data.get("decision"),
                 )
+
+        engine = AgentEngine(
+            llm_client=llm_client,
+            toolkit=toolkit,
+            cost_tracker=cost_tracker,
+            max_steps=settings.budget.max_steps,
+            max_wall_seconds=settings.budget.max_wall_seconds,
+            max_repair_attempts=settings.budget.max_repair_attempts,
+            repro_test=repro_test if repro_test is not None else default_repro_for(managed.scenario),
+            max_tokens=settings.budget.max_tokens,
+            max_usd=settings.budget.max_usd,
+            firewall=firewall,
+            egress_scanner=egress,
+            on_event=on_engine_event,
+            require_regression_test=require_regression_test,
+            allowed_write_prefixes={d.rstrip("/") + "/" for d in allowed_write},
+        )
+
+        state = await engine.run(planner_summary)
+        managed.sandbox_strength = toolkit.last_sandbox_strength
+
+        if managed.cancelled:
+            return
+
+        managed.steps = state.total_steps
+        managed.tokens = cost_tracker.total_tokens
+        managed.usd = round(cost_tracker.total_usd, 5)
+        managed.stop_reason = state.stop_reason.value if state.stop_reason else "ESCALATED"
+        managed.status = managed.stop_reason
+        managed.report = state.report
+        managed.confidence = _computed_confidence(state)
+
+        diff_res = toolkit.inspect_diff()
+        diff_text = _git(ws, "diff", "--no-ext-diff", "--unified=3", base_sha, check=False).stdout
+        if not diff_text and diff_res.output and "No edits" not in diff_res.output:
+            diff_text = diff_res.output
+        files = changed_files(ws, base_sha)
+        if diff_text:
+            controller.emit(
+                run_id,
+                "diff_ready",
+                "REPORT",
+                actor="agent",
+                data={"diff": diff_text, "files": files},
+            )
+
+        if state.stop_reason == StopReason.FIXED:
+            if not diff_text:
+                managed.status = "ESCALATED"
+                managed.stop_reason = "ESCALATED"
+                managed.report = (managed.report or "") + "\nThe run reported FIXED but produced no reviewable patch."
+                controller.emit(run_id, "stop", "REPORT", actor="engine", data={"reason": "ESCALATED", "detail": "no reviewable patch"})
+            else:
+                scan = egress.scan(diff_text)
+                controller.emit(
+                    run_id,
+                    "egress_scan",
+                    "REPORT",
+                    actor="egress_scanner",
+                    data={"clean": scan.clean, "matched_keys": scan.matched_keys},
+                    policy_decision="ALLOW" if scan.clean else "BLOCK",
+                )
+                if not scan.clean:
+                    managed.status = "REFUSED_BY_POLICY"
+                    managed.stop_reason = "REFUSED_BY_POLICY"
+                    managed.report = (managed.report or "") + f"\nPatch withheld: {scan.reason}"
+                    controller.emit(
+                        run_id,
+                        "policy_decision",
+                        "REPORT",
+                        actor="egress_scanner",
+                        data={"action": "review_patch", "decision": "BLOCK", "reason": scan.reason},
+                        policy_decision="BLOCK",
+                    )
+                else:
+                    try:
+                        review_files = validate_review_patch(diff_text, review_write)
+                        branch = review_branch(run_id)
+                        patch_dir = Path(settings.traces_dir) / "review-patches"
+                        patch_dir.mkdir(parents=True, exist_ok=True)
+                        patch_path = patch_dir / f"{branch.split('/', 1)[1]}.patch"
+                        patch_path.write_text(diff_text, encoding="utf-8")
+                        managed.review_status = "PENDING"
+                        managed.review_branch = branch
+                        managed.review_patch_path = patch_path
+                        managed.review_target = (Path(persist_dest) if persist_dest is not None else source_dir).resolve()
+                        managed.review_allowed_dirs = set(review_write)
+                        managed.review_result = "Verified patch is waiting for explicit operator review."
+                        managed.report = (managed.report or "").rstrip() + "\n\nReview status: PENDING — no repository changes have been applied."
+                        controller.emit(
+                            run_id,
+                            "review_pending",
+                            "REPORT",
+                            actor="engine",
+                            data={
+                                "status": managed.review_status,
+                                "branch": branch,
+                                "files": review_files,
+                                "patch_sha256": hashlib.sha256(diff_text.encode("utf-8")).hexdigest(),
+                            },
+                        )
+                    except (ReviewOperationError, OSError) as exc:
+                        managed.status = "ESCALATED"
+                        managed.stop_reason = "ESCALATED"
+                        managed.report = (managed.report or "") + f"\nPatch could not be safely offered for review: {exc}"
+                        controller.emit(
+                            run_id,
+                            "stop",
+                            "REPORT",
+                            actor="engine",
+                            data={"reason": "ESCALATED", "detail": "review patch validation failed"},
+                        )
 
     except asyncio.CancelledError:
         managed.status = "KILLED"
@@ -481,6 +485,10 @@ async def execute_run_async(
         managed.report = f"Run failed with error: {exc}"
         controller.emit(run_id, "stop", managed.phase, actor="engine", data={"reason": "ESCALATED", "error": str(exc)})
 
+    finally:
+        if workspace_root is not None:
+            shutil.rmtree(workspace_root, ignore_errors=True)
+
 
 def _computed_confidence(state: Any) -> float:
     for ev in reversed(state.events):
@@ -490,96 +498,3 @@ def _computed_confidence(state: Any) -> float:
             except Exception:
                 return 0.0
     return 0.0
-
-
-async def _persist_and_verify(
-    managed: ManagedRun,
-    controller: RunController,
-    settings: Settings,
-    ws: Path,
-    dest: Path,
-    base_sha: str,
-    diff_text: str,
-    state: Any,
-    live: bool,
-    app_manager: DemoAppManager | None,
-    allowed_write: set[str],
-) -> None:
-    """Apply the verified patch to the real repo, commit, and redeploy when live."""
-    run_id = managed.run_id
-    if not (dest / ".git").exists():
-        ensure_git_repo(dest)
-    files = changed_files(ws, base_sha)
-    applied = apply_changes(ws, dest, files, allowed_write)
-    controller.emit(
-        run_id,
-        "live_apply",
-        "REPORT",
-        actor="engine",
-        data={"repo": str(dest), "files": applied},
-    )
-
-    if not applied:
-        managed.status = "ESCALATED"
-        managed.stop_reason = "ESCALATED"
-        managed.report = (managed.report or "") + "\nNo verified source changes were available to apply."
-        controller.emit(run_id, "stop", "REPORT", actor="engine", data={"reason": "ESCALATED", "detail": "no applied changes"})
-        return
-
-    branch = f"aegis-fix/{run_id}"
-    ok, commit = commit_branch(dest, branch, f"fix: AegisOps verified repair for {run_id}", allowed_write)
-    if not ok:
-        managed.status = "ESCALATED"
-        managed.stop_reason = "ESCALATED"
-        managed.report = (managed.report or "") + f"\nCould not commit the verified patch: {commit}"
-        controller.emit(run_id, "stop", "REPORT", actor="engine", data={"reason": "ESCALATED", "error": commit})
-        return
-
-    redeploy_text = "not requested (branch + patch only)"
-    if live and app_manager is not None:
-        healthy = await app_manager.restart()
-        status = (await app_manager.trigger_bad_request(1))[0] if healthy else 0
-        if status == 200:
-            redeploy_text = f"live app restarted from {branch}; original failing request now returns HTTP 200"
-            controller.emit(
-                run_id,
-                "redeploy",
-                "REPORT",
-                actor="engine",
-                data={"success": True, "status": status, "branch": branch, "url": app_manager.base_url},
-            )
-        else:
-            # Do not leave a broken app deployed. Restore the baseline branch.
-            _git(dest, "checkout", "main", check=False)
-            _git(dest, "checkout", "--", ".", check=False)
-            await app_manager.restart()
-            redeploy_text = f"redeploy verification failed (HTTP {status}); app reverted to main"
-            managed.status = "ESCALATED"
-            managed.stop_reason = "ESCALATED"
-            managed.report = (managed.report or "") + f"\n{redeploy_text}"
-            controller.emit(
-                run_id,
-                "redeploy",
-                "REPORT",
-                actor="engine",
-                data={"success": False, "status": status, "branch": branch, "reverted": True},
-            )
-            controller.emit(run_id, "stop", "REPORT", actor="engine", data={"reason": "ESCALATED", "detail": redeploy_text})
-            return
-    else:
-        patch = generate_patch(dest)
-        redeploy_text = f"local branch {branch}; patch at {patch}"
-
-    pr_path = write_pr_record(dest, run_id, state, diff_text, branch, commit, redeploy_text)
-    controller.emit(
-        run_id,
-        "pr_record",
-        "REPORT",
-        actor="engine",
-        data={"branch": branch, "commit": commit, "pr": str(pr_path), "redeploy": redeploy_text},
-    )
-    managed.report = (
-        f"{managed.report or ''}\n\nBranch: {branch}\nCommit: {commit}\n"
-        f"Report: {pr_path}\nRedeploy: {redeploy_text}"
-    ).strip()
-    managed.status = managed.stop_reason or "FIXED"

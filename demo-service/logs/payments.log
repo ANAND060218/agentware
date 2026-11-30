@@ -35,3 +35,438 @@
 2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
 2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
 2026-11-27T18:13:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:46:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:46:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:46:37 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:57:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:57:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:57:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:58:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:58:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T03:58:25 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:42:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:42:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:42:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:48:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:48:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T04:48:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T05:42:22 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T05:42:22 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T05:42:22 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:00:45 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:00:45 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:00:45 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:13:01 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:13:01 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:13:01 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:14:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:14:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:14:59 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:21:29 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:21:29 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:21:29 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:50:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:50:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:50:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:54:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:54:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:54:18 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:55:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:55:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T09:55:30 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:04:41 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:04:41 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:04:41 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:23:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:23:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:23:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:25:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:25:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T10:25:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:00:07 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:00:07 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:00:07 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:15:28 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:15:28 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:15:28 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:18:12 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:18:12 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:18:12 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:29:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:29:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:29:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:31:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:31:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:31:51 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:33:55 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:33:55 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:33:55 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:36:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:36:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:36:52 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:39:56 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:39:56 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:39:56 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:42:53 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:42:53 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:42:53 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:45:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:45:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:45:06 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:48:10 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:48:10 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:48:10 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:50:31 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:50:31 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:50:31 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:53:35 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:53:35 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:53:35 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:56:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:56:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T11:56:40 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:40:21 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:40:21 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:40:21 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:03 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:03 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:03 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:42 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:42 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:42:42 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:47:04 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:47:04 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+2026-11-28T12:47:04 ERROR payments-service AttributeError: 'NoneType' object has no attribute 'strip' in src/payments.py:80
+INFO:     Started server process [891]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:48184 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [891]
+INFO:     Started server process [898]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:48216 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [898]
+INFO:     Started server process [912]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:55884 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [912]
+INFO:     Started server process [920]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:50368 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [920]
+INFO:     Started server process [933]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:50390 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [933]
+INFO:     Started server process [946]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:36194 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [946]
+INFO:     Started server process [953]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:36224 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [953]
+INFO:     Started server process [966]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57176 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [966]
+INFO:     Started server process [974]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:50352 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [974]
+INFO:     Started server process [993]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:38254 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [993]
+INFO:     Started server process [1006]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:38272 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1006]
+INFO:     Started server process [1014]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43462 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1014]
+INFO:     Started server process [1027]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43498 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1027]
+INFO:     Started server process [1034]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:42366 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1034]
+INFO:     Started server process [1060]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57522 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1060]
+INFO:     Started server process [1067]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57544 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1067]
+INFO:     Started server process [1074]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43898 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1074]
+INFO:     Started server process [1087]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43934 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1087]
+INFO:     Started server process [1094]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:35946 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1094]
+INFO:     Started server process [1101]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:35980 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1101]
+INFO:     Started server process [4120]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:40942 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4120]
+INFO:     Started server process [4127]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:51182 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4127]
+INFO:     Started server process [4180]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:39574 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4180]
+INFO:     Started server process [4193]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:46598 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4193]
+INFO:     Started server process [4200]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:46630 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4200]
+INFO:     Started server process [4226]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57116 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4226]
+INFO:     Started server process [4241]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57552 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4241]
+INFO:     Started server process [4255]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:57582 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4255]
+INFO:     Started server process [4264]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:41866 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4264]
+INFO:     Started server process [4271]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:41890 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4271]
+INFO:     Started server process [4284]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:41926 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [4284]
+INFO:     Started server process [9505]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:37014 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9505]
+INFO:     Started server process [9571]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:39946 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9571]
+INFO:     Started server process [9578]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:36472 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9578]
+INFO:     Started server process [9585]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:36500 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9585]
+INFO:     Started server process [9673]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43650 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9673]
+INFO:     Started server process [9686]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+INFO:     127.0.0.1:34762 - "GET /health HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9686]

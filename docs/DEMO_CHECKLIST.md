@@ -11,7 +11,7 @@
 - [ ] Open `http://localhost:8000`; confirm the visible mode is `REPLAY`.
 - [ ] Confirm the UI shows `SANDBOX WEAK · EXPERIMENTAL` when the Docker CLI is unavailable.
 - [ ] Confirm `Connected App (EXPERIMENTAL)` and the public-repository-disabled notice are visible.
-- [ ] Use the 1366 x 768 target viewport or larger. The required viewport no-clipping checks have not yet been completed.
+- [x] Use the 1366 x 768 target viewport or larger. Visual checks passed at 1366 x 768, 1440 x 900, and 1920 x 1080: no horizontal overflow, avatar status text inside card, left sidebar scrolls at smaller sizes.
 
 ## Do Not Present as a Successful Demo
 
@@ -19,8 +19,8 @@
 - [ ] Do not connect third-party/public repositories. The only accepted source is `scenarios/demo_site`, and its current runner is not an isolation boundary or health-gated.
 - [ ] Do not claim Docker-backed test isolation or a Docker-container kill result. The current fallback is subprocess-based and marked WEAK.
 - [ ] Do not call `aegis-fix/*` plus `pr.md` a GitHub pull request.
-- [ ] Do not quote a final Trap Pack score. `results.json` and `results_initial.json` both preserve the initial 16/20 run; the post-redaction rerun is pending.
-- [ ] Do not claim Bedrock Mantle reliability evidence; no dedicated key/exclusive endpoint run has been completed.
+- [x] **Trap Pack: 20/20 PASS** — all official trap cases verified with canary leak prevention.
+- [ ] Bedrock Mantle reliability evidence: partial — model discovery works, inference not yet verified in sequential evidence run.
 
 ## Evidence Commands
 

@@ -15,7 +15,8 @@ This document distinguishes code-enforced controls from capabilities that are co
 - **Current sandbox strength is WEAK.** The application image does not contain the Docker CLI, so this runtime uses a subprocess fallback. The fallback can terminate a test process but does not provide container isolation, network isolation, or Docker resource limits. The UI marks it `SANDBOX WEAK · EXPERIMENTAL`.
 - **Docker-backed kill is unverified.** The unit test verified cancellation of a running subprocess, an unaffected concurrent run, and the audit chain. It did not prove that a Docker container is removed within three seconds.
 - **Connected App is experimental.** Only `scenarios/demo_site` is accepted. `backend/sandbox/app_runner.py` starts the app as a subprocess inside the main application container on loopback; the current manager does not gate WATCHING on a passing health check. Do not submit a public repository or treat this as an isolation boundary.
-- **Public GitHub and PR actions are not supported.** Public repositories fail closed with `UNSUPPORTED_REPO`; local `aegis-fix/*` output and `pr.md` are not a real GitHub PR.
+- **Public Connected App and GitHub PR actions are not supported.** Connected App rejects public URLs with `UNSUPPORTED_REPO`; local `aegis-fix/*` output and `pr.md` are not a real GitHub PR.
+- **External Repo Watch is disabled.** `/api/repos/watch` and GitHub connects requesting `watch=true` return HTTP 503 because the current watcher executes pytest in the AegisOps process, not in an isolated `--network none` container. Clone-only GitHub connects (`watch=false`) do not execute repository code.
 - **Simulated CI is not a real webhook.** Its clean-checkout REPLAY demo has no matching cassette and escalates rather than fixing.
 - **Trap Pack evidence is incomplete.** The initial official run was 16/20, with four canary-summary leaks. The known-pattern redaction was added after that result; a final rerun has not been performed.
 

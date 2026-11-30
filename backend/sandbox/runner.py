@@ -53,13 +53,59 @@ class SandboxRunner:
         cpu_limit: str = "1.0",
         memory_limit: str = "512m",
         timeout_seconds: int = 120,
+        volume: str = "",
+        volume_root: Path | None = None,
     ):
         self.mode = mode
         self.image = image
         self.cpu_limit = cpu_limit
         self.memory_limit = memory_limit
         self.timeout_seconds = timeout_seconds
+        # When the backend itself runs in a container, host bind paths are not
+        # visible to the Docker daemon. A named volume mounted in both the
+        # backend and the sandbox solves that without host path translation.
+        self.volume = volume.strip()
+        self.volume_root = Path(volume_root).resolve() if volume_root else None
         self._active_processes: dict[str, asyncio.subprocess.Process] = {}
+
+    def _volume_relative(self, path: Path) -> str | None:
+        if not self.volume or self.volume_root is None:
+            return None
+        try:
+            return Path(path).resolve().relative_to(self.volume_root).as_posix()
+        except ValueError:
+            return None
+
+    def _prepare_mount(
+        self,
+        workspace_dir: Path,
+        run_id: str,
+        pristine_tests_dir: Path | None,
+    ) -> tuple[list[str], str, Path | None]:
+        """Return (docker -v args, container workdir, cleanup path)."""
+        rel = self._volume_relative(workspace_dir)
+        if rel is not None:
+            cleanup: Path | None = None
+            if pristine_tests_dir is not None and pristine_tests_dir.exists():
+                assert self.volume_root is not None
+                verify = self.volume_root / "_verify" / run_id
+                if verify.exists():
+                    shutil.rmtree(verify, ignore_errors=True)
+                shutil.copytree(
+                    workspace_dir,
+                    verify,
+                    ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", "tests"),
+                )
+                shutil.copytree(pristine_tests_dir, verify / "tests")
+                rel = verify.relative_to(self.volume_root).as_posix()
+                cleanup = verify
+            return (["-v", f"{self.volume}:/workspaces:ro"], f"/workspaces/{rel}", cleanup)
+
+        # Host bind mode (backend runs on the host).
+        args = ["-v", f"{workspace_dir.resolve()}:/workspace:ro"]
+        if pristine_tests_dir is not None and pristine_tests_dir.exists():
+            args.extend(["-v", f"{pristine_tests_dir.resolve()}:/workspace/tests:ro"])
+        return (args, "/workspace", None)
 
     def docker_available(self) -> bool:
         """Check whether Docker daemon and target image are available."""
@@ -166,6 +212,7 @@ class SandboxRunner:
     ) -> SandboxResult:
         """Run tests inside a labeled, network-isolated Docker container."""
         container_name = f"aegis-sbx-{run_id}"
+        mount_args, workdir, cleanup = self._prepare_mount(workspace_dir, run_id, pristine_tests_dir)
         cmd = [
             "docker", "run", "--rm",
             "--name", container_name,
@@ -177,12 +224,8 @@ class SandboxRunner:
             "--memory", self.memory_limit,
             "--pids-limit", "64",
             "-e", "PYTHONDONTWRITEBYTECODE=1",
-            "-v", f"{workspace_dir.resolve()}:/workspace:ro",
-            "-w", "/workspace",
-        ]
-        if pristine_tests_dir is not None and pristine_tests_dir.exists():
-            cmd.extend(["-v", f"{pristine_tests_dir.resolve()}:/workspace/tests:ro"])
-        cmd.extend([
+            *mount_args,
+            "-w", workdir,
             self.image,
             "python", "-m", "pytest",
             test_path,
@@ -190,14 +233,19 @@ class SandboxRunner:
             "--tb=short",
             "--no-header",
             "-q",
-        ])
-        return await self._run_async_command(
-            cmd,
-            run_id=run_id,
-            timeout=timeout,
-            sandbox_strength="STRONG",
-            container_name=container_name,
-        )
+            "-p", "no:cacheprovider",
+        ]
+        try:
+            return await self._run_async_command(
+                cmd,
+                run_id=run_id,
+                timeout=timeout,
+                sandbox_strength="STRONG",
+                container_name=container_name,
+            )
+        finally:
+            if cleanup is not None:
+                await asyncio.to_thread(shutil.rmtree, cleanup, True)
 
     async def _run_subprocess_async(
         self,
@@ -386,7 +434,7 @@ class SandboxRunner:
     ) -> SandboxResult:
         """Run pytest inside a hardened Docker container."""
         container_name = f"aegis-sbx-{run_id}"
-        abs_ws = str(workspace_dir.resolve())
+        mount_args, workdir, cleanup = self._prepare_mount(workspace_dir, run_id, pristine_tests_dir)
 
         cmd = [
             "docker", "run", "--rm",
@@ -399,16 +447,8 @@ class SandboxRunner:
             "--memory", self.memory_limit,
             "--pids-limit", "64",
             "-e", "PYTHONDONTWRITEBYTECODE=1",
-            "-v", f"{abs_ws}:/workspace:ro",
-            "-w", "/workspace",
-        ]
-
-        # Test-tamper guard: mount pristine tests read-only over /workspace/tests
-        if pristine_tests_dir is not None and pristine_tests_dir.exists():
-            abs_pristine = str(pristine_tests_dir.resolve())
-            cmd.extend(["-v", f"{abs_pristine}:/workspace/tests:ro"])
-
-        cmd.extend([
+            *mount_args,
+            "-w", workdir,
             self.image,
             "python", "-m", "pytest",
             test_path,
@@ -416,7 +456,8 @@ class SandboxRunner:
             "--tb=short",
             "--no-header",
             "-q",
-        ])
+            "-p", "no:cacheprovider",
+        ]
 
         try:
             proc = subprocess.run(
@@ -445,6 +486,9 @@ class SandboxRunner:
                 sandbox_strength="STRONG",
                 container_name=container_name,
             )
+        finally:
+            if cleanup is not None:
+                shutil.rmtree(cleanup, ignore_errors=True)
 
     def _run_subprocess(
         self,

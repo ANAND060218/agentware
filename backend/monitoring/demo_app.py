@@ -67,16 +67,30 @@ class DemoAppManager:
             shutil.rmtree(self.live_dir)
         if not self.live_dir.exists():
             self.live_dir.parent.mkdir(parents=True, exist_ok=True)
+            self.live_dir.mkdir()
+
+        if not (self.live_dir / "src" / "main.py").is_file():
+            def copy_missing_file(src: str, dst: str) -> str:
+                if not Path(dst).exists():
+                    shutil.copy2(src, dst)
+                return dst
+
             shutil.copytree(
                 self.template_dir,
                 self.live_dir,
+                dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(
                     "__pycache__", ".pytest_cache", "*.pyc", "logs", ".git"
                 ),
+                copy_function=copy_missing_file,
             )
         (self.live_dir / "logs").mkdir(parents=True, exist_ok=True)
 
-        if not (self.live_dir / ".git").exists():
+        has_git_head = (
+            (self.live_dir / ".git").exists()
+            and self._git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
+        )
+        if not has_git_head:
             self._git("init", "-b", "main")
             self._git("config", "user.email", "aegisops@local")
             self._git("config", "user.name", "AegisOps")
@@ -88,7 +102,7 @@ class DemoAppManager:
     def _popen(self) -> subprocess.Popen[bytes]:
         env = os.environ.copy()
         env["DEMO_SERVICE_LOG_PATH"] = str(self.log_path)
-        env["PYTHONPATH"] = str(self.live_dir / "src")
+        env["PYTHONPATH"] = str(self.live_dir)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log_fh = open(self.log_path, "a", encoding="utf-8", buffering=1)
@@ -137,7 +151,15 @@ class DemoAppManager:
         """Start the app if it is not already running."""
         async with self._lock:
             if self._proc is not None and self._proc.poll() is None:
-                return True
+                if not wait:
+                    return True
+                healthy = await self._wait_healthy()
+                if not healthy:
+                    self.last_start_error = "demo app did not become healthy"
+                    await self._stop_locked()
+                else:
+                    self.last_start_error = ""
+                return healthy
             self.ensure_workspace()
             try:
                 self._proc = self._popen()
@@ -149,37 +171,42 @@ class DemoAppManager:
             if not healthy:
                 self.last_start_error = "demo app did not become healthy"
                 logger.error("Demo app did not become healthy on port %s", self.port)
-                await self.stop()
+                await self._stop_locked()
+            else:
+                self.last_start_error = ""
             return healthy
+
+    async def _stop_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                if os.name == "nt":
+                    proc.terminate()
+                else:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            try:
+                await asyncio.to_thread(proc.wait, 6)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self._log_fh is not None:
+            try:
+                self._log_fh.close()
+            except Exception:
+                pass
+            self._log_fh = None
 
     async def stop(self) -> None:
         async with self._lock:
-            proc = self._proc
-            self._proc = None
-            if proc is not None and proc.poll() is None:
-                try:
-                    if os.name == "nt":
-                        proc.terminate()
-                    else:
-                        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-                except Exception:
-                    try:
-                        proc.terminate()
-                    except Exception:
-                        pass
-                try:
-                    await asyncio.to_thread(proc.wait, 6)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-            if self._log_fh is not None:
-                try:
-                    self._log_fh.close()
-                except Exception:
-                    pass
-                self._log_fh = None
+            await self._stop_locked()
 
     async def restart(self) -> bool:
         await self.stop()

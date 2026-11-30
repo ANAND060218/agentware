@@ -12,6 +12,7 @@ import pytest
 from backend.agent.confidence import ConfidenceEvidence, compute_confidence
 from backend.agent.engine import AgentEngine, StopReason
 from backend.agent.tools import AgentToolkit, validate_read_path, validate_write_path
+from backend.llm.cassette import ReplayCassetteMissError
 from backend.llm.client import BaseLLMClient, LLMResponse, Message
 from backend.llm.cost import CostTracker
 from backend.sandbox.runner import SandboxRunner
@@ -43,6 +44,11 @@ class ScriptedLLMClient(BaseLLMClient):
             output_tokens=50,
             latency_ms=10,
         )
+
+
+class MissingReplayCassetteClient(BaseLLMClient):
+    async def chat(self, messages: list[Message], temperature: float = 0.0) -> LLMResponse:
+        raise ReplayCassetteMissError("REPLAY: no recorded cassette for request test.")
 
 
 def _init_git_repo(repo_dir: Path) -> None:
@@ -102,6 +108,23 @@ class TestConfidenceScorer:
             lines_changed=2,
         )
         assert compute_confidence(ev) < 0.6
+
+
+class TestReplayMissReporting:
+    @pytest.mark.asyncio
+    async def test_missing_cassette_is_not_reported_as_provider_unreachable(self, tmp_path):
+        engine = AgentEngine(
+            llm_client=MissingReplayCassetteClient(),
+            toolkit=AgentToolkit(tmp_path),
+            cost_tracker=CostTracker(),
+        )
+
+        state = await engine.run("replay-only test incident")
+
+        assert state.stop_reason == StopReason.ESCALATED
+        assert "REPLAY cassette missing" in state.report
+        assert "No live LLM request was made" in state.report
+        assert "LLM unreachable" not in state.report
 
 
 class TestM2EndToEndS1:

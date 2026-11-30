@@ -506,11 +506,15 @@ class AgentToolkit:
 
             self.sandbox_runner = SandboxRunner(mode="docker")
 
+        # Regression tests are new files created by the agent; they are not in
+        # the pristine snapshot, so the pristine overlay must be skipped for
+        # that path. Existing tests still run under the pristine overlay.
+        pristine = None if test_path.startswith("tests/aegis_regressions") else self.pristine_tests
         res = await self.sandbox_runner.run_tests_async(
             workspace_dir=self.workspace,
             run_id=self.run_id,
             test_path=test_path,
-            pristine_tests_dir=self.pristine_tests,
+            pristine_tests_dir=pristine,
             timeout=timeout,
         )
         self.last_sandbox_strength = res.sandbox_strength

@@ -16,6 +16,6 @@
     "model": "qwen3.8:27b",
     "input_tokens": 327,
     "output_tokens": 79,
-    "latency_ms": 6158
+    "latency_ms": 5292
   }
 }

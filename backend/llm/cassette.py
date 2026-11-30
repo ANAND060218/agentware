@@ -17,6 +17,10 @@ from backend.llm.client import BaseLLMClient, LLMResponse, Message
 logger = logging.getLogger("aegisops.llm.cassette")
 
 
+class ReplayCassetteMissError(RuntimeError):
+    """Raised when REPLAY has no recorded response for an LLM request."""
+
+
 class CassetteManager:
     """Record and replay LLM responses."""
 
@@ -138,9 +142,9 @@ class RecordingLLMClient(BaseLLMClient):
             if cached is not None:
                 logger.info("REPLAY: serving cassette %s", cached.request_hash)
                 return cached
-            raise RuntimeError(
+            raise ReplayCassetteMissError(
                 f"REPLAY: no recorded cassette for request {request_hash} (prompt {prompt_hash}). "
-                "Run in LIVE mode with an API key first to record cassettes."
+                "No provider inference request was sent."
             )
 
         # Live call

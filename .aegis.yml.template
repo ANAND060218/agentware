@@ -1,0 +1,24 @@
+# AegisOps Configuration Template
+# Place this file as .aegis.yml in your repository root
+
+# Command to run tests (required)
+test_command: pytest tests/ -v
+
+# Health check endpoint for Connected App mode (optional)
+health_path: /health
+
+# Directories the agent can write to (default: ["src"])
+writable_dirs:
+  - src
+  - app
+
+# Protected paths that should never be modified (default: [".env", "tests", ".github"])
+protected_paths:
+  - .env
+  - .env.local
+  - tests
+  - .github
+  - secrets
+
+# Run command for the application in Connected App mode (optional)
+run_command: python -m uvicorn main:app --host 0.0.0.0 --port 8080

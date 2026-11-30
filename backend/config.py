@@ -56,6 +56,7 @@ class Settings:
     base_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent)
     demo_service_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "demo-service")
     live_app_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "runtime" / "demo-app")
+    sandbox_workspace_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "runtime" / "sandbox")
     traces_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "traces")
     cassettes_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "cassettes")
 
@@ -79,6 +80,7 @@ class Settings:
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     watcher: WatcherConfig = field(default_factory=WatcherConfig)
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+    sandbox_volume: str = ""
     disabled_tools: frozenset[str] = field(default_factory=frozenset)
 
 
@@ -109,6 +111,12 @@ def load_settings() -> Settings:
         demo_app_url=os.getenv("DEMO_APP_URL", "http://127.0.0.1:8001"),
         demo_app_autostart=os.getenv("DEMO_APP_AUTOSTART", "true").lower() not in {"0", "false", "no"},
         live_app_dir=live_path,
+        sandbox_workspace_dir=(
+            Path(os.getenv("AEGIS_SANDBOX_WORKSPACE_DIR", "runtime/sandbox"))
+            if Path(os.getenv("AEGIS_SANDBOX_WORKSPACE_DIR", "runtime/sandbox")).is_absolute()
+            else base / os.getenv("AEGIS_SANDBOX_WORKSPACE_DIR", "runtime/sandbox")
+        ),
+        sandbox_volume=os.getenv("AEGIS_SANDBOX_VOLUME", "").strip(),
         planner_llm=LLMConfig(
             provider=os.getenv("LLM_PROVIDER", "openai"),
             base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),

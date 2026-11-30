@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     # Ensure required directories exist
     settings.traces_dir.mkdir(parents=True, exist_ok=True)
     settings.cassettes_dir.mkdir(parents=True, exist_ok=True)
+    settings.sandbox_workspace_dir.mkdir(parents=True, exist_ok=True)
     log_path = Path(settings.demo_service_log_path)
     if not log_path.is_absolute():
         log_path = settings.base_dir / log_path
@@ -81,9 +82,7 @@ async def lifespan(app: FastAPI):
                 snippet,
                 source_dir=settings.live_app_dir,
                 live=True,
-                app_manager=app_manager,
                 repro_test=DEFAULT_REPRO,
-                persist_fix=True,
             )
         )
         return run_id
@@ -94,11 +93,13 @@ async def lifespan(app: FastAPI):
         window_seconds=settings.watcher.window_seconds,
         on_spike=on_log_spike,
     )
+    api_routes.set_log_watcher(watcher)
     watcher_task = asyncio.create_task(watcher.run_forever())
     try:
         yield
     finally:
         watcher.stop()
+        api_routes.set_log_watcher(None)
         watcher_task.cancel()
         try:
             await watcher_task

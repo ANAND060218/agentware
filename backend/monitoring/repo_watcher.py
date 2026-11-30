@@ -54,7 +54,11 @@ def load_repo_config(repo_path: Path) -> RepoConfig:
     # Auto-detect pytest
     has_tests = (rp / "tests").is_dir() or (rp / "pytest.ini").exists() or (rp / "pyproject.toml").exists()
     if not has_tests:
-        raise ValueError(f"No .aegis.yml and no pytest tests/ directory found in {rp}. Refusing watch.")
+        raise ValueError(
+            f"UNSUPPORTED_REPO: This hackathon prototype only supports Python repositories with pytest. "
+            f"No .aegis.yml config and no tests/ directory found in {rp}. "
+            f"See docs/JUDGE_REPO_TEMPLATE.md for a compatible repo structure."
+        )
     return RepoConfig(repo_path=rp)
 
 

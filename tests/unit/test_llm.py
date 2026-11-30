@@ -10,7 +10,7 @@ import pytest
 
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
-from backend.llm.cassette import CassetteManager
+from backend.llm.cassette import CassetteManager, RecordingLLMClient, ReplayCassetteMissError
 from backend.llm.client import LLMResponse, Message
 
 
@@ -270,3 +270,16 @@ class TestCassetteManager:
         mgr.record("xyz", messages, response)
         # Should NOT create a file in REPLAY mode
         assert not (tmp_path / "cassettes" / "xyz.json").exists()
+
+    @pytest.mark.asyncio
+    async def test_recording_client_distinguishes_replay_miss_from_provider_failure(self, tmp_path):
+        class NoLiveCall:
+            model = "test-model"
+
+            async def chat(self, messages, temperature=0.0):
+                raise AssertionError("REPLAY must not call the provider")
+
+        client = RecordingLLMClient(NoLiveCall(), CassetteManager(tmp_path / "cassettes", mode="REPLAY"))
+
+        with pytest.raises(ReplayCassetteMissError, match="No provider inference request was sent"):
+            await client.chat([Message(role="user", content="missing replay fixture")])

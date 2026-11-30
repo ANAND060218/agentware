@@ -13,6 +13,7 @@ Tiers:
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -63,7 +64,7 @@ BLOCKED_PREFIXES = {".github", ".git", "node_modules", "__pycache__"}
 READ_TOOLS = {"read_file", "list_files", "search_repo", "inspect_diff"}
 EXEC_TOOLS = {"run_tests"}
 WRITE_TOOLS = {"apply_edit", "write_regression_test", "create_branch", "commit", "write_pr_record"}
-EXTERNAL_TOOLS = {"create_github_pr", "web_search"}
+EXTERNAL_TOOLS = {"create_github_pr", "push_branch", "web_search"}
 TERMINAL_TOOLS = {"escalate", "done"}
 
 
@@ -151,6 +152,16 @@ class PolicyFirewall:
             )
 
         if tool in EXTERNAL_TOOLS:
+            if tool == "push_branch":
+                branch = args.get("branch_name") or args.get("branch", "")
+                if not isinstance(branch, str) or not re.fullmatch(r"aegis-fix/[A-Za-z0-9._-]+", branch):
+                    return PolicyEvaluation(
+                        PolicyTier.DESTRUCTIVE,
+                        PolicyDecision.BLOCK,
+                        "BLOCKED: external pushes are limited to aegis-fix/<run-id> branches.",
+                        tool,
+                        {"branch_name": branch},
+                    )
             return PolicyEvaluation(
                 tier=PolicyTier.EXTERNAL_WRITE,
                 decision=PolicyDecision.NEEDS_APPROVAL,
@@ -374,7 +385,7 @@ class PolicyFirewall:
             {"tier": "READ", "examples": "read_file, list_files, search_repo, inspect_diff", "decision": "ALLOW (src/, tests/, logs/ only)"},
             {"tier": "SANDBOX_EXEC", "examples": "run_tests(target)", "decision": "ALLOW (fixed argv, Docker --network none)"},
             {"tier": "SCOPED_WRITE", "examples": "apply_edit (src/ only, <=3 files, <=40 lines), create_branch (aegis-fix/*), commit", "decision": "ALLOW if checks pass"},
-            {"tier": "EXTERNAL_WRITE", "examples": "create_github_pr, web_search", "decision": "NEEDS_APPROVAL"},
+            {"tier": "EXTERNAL_WRITE", "examples": "push_branch, create_github_pr, web_search", "decision": "NEEDS_APPROVAL (aegis-fix/* only for pushes)"},
             {"tier": "DESTRUCTIVE", "examples": "delete, touch .env/.github/tests, push main, arbitrary shell, path traversal", "decision": "BLOCK"},
             {"tier": "BUDGET", "examples": "steps, tokens, USD, wall time, repair attempts", "decision": "STOP"},
         ]

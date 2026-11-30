@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from backend.llm.client import BaseLLMClient, Message, LLMResponse
+from backend.llm.cassette import ReplayCassetteMissError
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
 from backend.agent.confidence import ConfidenceEvidence, compute_confidence
@@ -198,6 +199,8 @@ class AgentEngine:
         firewall: PolicyFirewall | None = None,
         egress_scanner: EgressScanner | None = None,
         on_event: Callable[[RunEvent, RunState], None] | None = None,
+        require_regression_test: bool = False,
+        allowed_write_prefixes: set[str] | None = None,
     ):
         self.llm = llm_client
         self.toolkit = toolkit
@@ -209,6 +212,8 @@ class AgentEngine:
         self.repro_test = repro_test
         self.max_tokens = max_tokens
         self.max_usd = max_usd
+        self.require_regression_test = require_regression_test
+        self.allowed_write_prefixes = allowed_write_prefixes or {"src/"}
         self.firewall = firewall or PolicyFirewall(
             BudgetLimits(
                 max_steps=max_steps,
@@ -326,6 +331,16 @@ class AgentEngine:
                 response = await self.llm.chat(conversation)
                 self.cost.record(response.model, response.input_tokens, response.output_tokens)
                 consecutive_llm_errors = 0
+            except ReplayCassetteMissError as exc:
+                state.stop_reason = StopReason.ESCALATED
+                state.report = (
+                    "REPLAY cassette missing for this prompt. No live LLM request was made. "
+                    "Record this prompt during the approved live evidence step, then retry in REPLAY. "
+                    f"{exc}"
+                )
+                state.add_event("llm_error", {"error": str(exc), "kind": "replay_cassette_missing"})
+                state.add_event("stop", {"reason": "ESCALATED", "error": state.report})
+                break
             except Exception as exc:
                 consecutive_llm_errors += 1
                 logger.error("[%s] LLM call failed (%d/%d): %s", state.run_id, consecutive_llm_errors, max_consecutive_llm_errors, exc)
@@ -392,20 +407,31 @@ class AgentEngine:
 
                 full_res = await self.toolkit.run_tests_async("tests/")
                 reg_dir = self.toolkit.workspace / "tests" / "aegis_regressions"
-                if full_res.success and reg_dir.is_dir() and any(reg_dir.glob("test_*.py")):
-                    import subprocess as _sp
-                    reg_proc = _sp.run(
-                        ["python", "-m", "pytest", str(reg_dir), "-v", "--tb=short", "-q"],
-                        cwd=str(self.toolkit.workspace),
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
+                reg_files = sorted(reg_dir.glob("test_*.py")) if reg_dir.is_dir() else []
+                if self.require_regression_test and not reg_files:
+                    state.phase = AgentPhase.REPAIR
+                    state.add_event("phase_change", {"from": "VERIFY", "to": "REPAIR"})
+                    conversation.append(Message(role="assistant", content=response.content))
+                    conversation.append(
+                        Message(
+                            role="user",
+                            content=(
+                                "FINAL GATE REJECTED 'done': this incident came from a runtime "
+                                "error with no failing unit test. Create a new regression test "
+                                "under tests/aegis_regressions/ with write_regression_test, then "
+                                "run the reproduction and the full suite again."
+                            ),
+                        )
                     )
-                    if reg_proc.returncode != 0:
+                    state.total_steps += 1
+                    continue
+                if full_res.success and reg_files:
+                    reg_res = await self.toolkit.run_tests_async("tests/aegis_regressions/")
+                    if not reg_res.success:
                         full_res = ToolResult(
                             success=False,
-                            output=reg_proc.stdout + "\n" + reg_proc.stderr,
-                            error=f"Regression tests failed (exit {reg_proc.returncode})",
+                            output=reg_res.output,
+                            error=reg_res.error or "Regression tests failed",
                         )
                 fail_count, fail_tests, sig = parse_pytest_failures(full_res.output)
                 new_failures = set(fail_tests) - baseline_failures
@@ -472,7 +498,8 @@ class AgentEngine:
                     if line.startswith("--- ") and line[4:].strip()
                 ]
                 all_in_src = files_touched > 0 and bool(diff_headers) and all(
-                    h.startswith("src/") or h.startswith("tests/aegis_regressions/")
+                    any(h.startswith(prefix) for prefix in self.allowed_write_prefixes)
+                    or h.startswith("tests/aegis_regressions/")
                     for h in diff_headers
                 )
                 confidence = compute_confidence(

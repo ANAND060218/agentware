@@ -10,10 +10,12 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 import httpx
@@ -23,7 +25,9 @@ from backend.agent.tools import DISABLEABLE_TOOL_NAMES, TOOL_CATALOG
 from backend.db.audit import verify_audit_chain
 from backend.monitoring.controller import RunController
 from backend.monitoring.demo_app import DemoAppManager
+from backend.monitoring.watcher import LogWatcher
 from backend.monitoring.runner import DEFAULT_REPRO, execute_run_async
+from backend.monitoring.review import ReviewOperationError, apply_review_patch, review_branch
 
 router = APIRouter()
 _settings = load_settings()
@@ -31,12 +35,19 @@ controller = RunController(traces_dir=_settings.traces_dir)
 
 # Set by backend.main during startup once the real demo app process is owned.
 _demo_app_manager: DemoAppManager | None = None
+_log_watcher: LogWatcher | None = None
 
 
 def set_demo_app_manager(manager: DemoAppManager | None) -> None:
     """Register the live demo app manager created by the lifespan handler."""
     global _demo_app_manager
     _demo_app_manager = manager
+
+
+def set_log_watcher(watcher: LogWatcher | None) -> None:
+    """Register the watcher so direct scenario injections do not create duplicate runs."""
+    global _log_watcher
+    _log_watcher = watcher
 
 
 def get_demo_app_manager() -> DemoAppManager | None:
@@ -93,6 +104,7 @@ async def list_runs():
             "sandbox_strength": r.sandbox_strength,
             "human_in_loop": r.human_in_loop,
             "human_in_loop_count": r.human_in_loop_count,
+            "review_status": r.review_status,
         }
         for r in controller.runs.values()
     ]
@@ -115,11 +127,237 @@ async def get_run(run_id: str):
         "steps": r.steps,
         "tokens": r.tokens,
         "usd": r.usd,
+        "model": r.model,
         "sandbox_strength": r.sandbox_strength,
         "human_in_loop": r.human_in_loop,
         "human_in_loop_count": r.human_in_loop_count,
         "pending_approval": r.pending_approval,
+        "review": {
+            "status": r.review_status,
+            "action": r.review_action,
+            "reason": r.review_reason,
+            "by": r.review_by,
+            "at": r.review_at,
+            "branch": r.review_branch,
+            "commit": r.review_commit,
+            "result": r.review_result,
+            "patch_available": bool(r.review_patch_path and r.review_patch_path.is_file()),
+        },
     }
+
+
+class ReviewRequest(BaseModel):
+    action: str
+    reason: str = ""
+
+
+@router.get("/runs/{run_id}/patch", dependencies=[Depends(require_admin_token)])
+async def download_review_patch(run_id: str):
+    r = controller.runs.get(run_id)
+    if not r:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if not r.review_patch_path or not r.review_patch_path.is_file():
+        raise HTTPException(status_code=404, detail="Review patch is unavailable")
+    return Response(
+        content=r.review_patch_path.read_bytes(),
+        media_type="text/x-diff",
+        headers={"Content-Disposition": f'attachment; filename="{run_id}.patch"'},
+    )
+
+
+@router.post("/runs/{run_id}/review", dependencies=[Depends(require_admin_token)])
+async def review_run(run_id: str, req: ReviewRequest):
+    r = controller.runs.get(run_id)
+    if not r:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+
+    action = req.action.strip().lower()
+    if action not in {"accept", "reject"}:
+        raise HTTPException(status_code=422, detail="Action must be 'accept' or 'reject'.")
+    reason = req.reason.strip()
+    if action == "reject" and not reason:
+        raise HTTPException(status_code=422, detail="A reason is required to reject a fix.")
+
+    async with r.review_lock:
+        terminal_status = "ACCEPTED" if action == "accept" else "REJECTED"
+        if r.review_status in {"ACCEPTED", "REJECTED"}:
+            if r.review_status != terminal_status:
+                raise HTTPException(status_code=409, detail=f"Review is already {r.review_status.lower()}.")
+            return {
+                "run_id": run_id,
+                "status": r.review_status,
+                "branch": r.review_branch,
+                "commit": r.review_commit,
+                "result": r.review_result,
+                "by": r.review_by,
+                "at": r.review_at,
+            }
+
+        if r.status != "FIXED" or r.stop_reason != "FIXED" or r.review_status != "PENDING":
+            raise HTTPException(status_code=409, detail="Only a FIXED run with a pending review can be accepted or rejected.")
+
+        now = time.time()
+        if action == "reject":
+            r.review_status = "REJECTED"
+            r.status = "REJECTED"
+            r.stop_reason = "REJECTED"
+            r.review_action = action
+            r.review_reason = reason
+            r.review_by = "authenticated admin"
+            r.review_at = now
+            r.review_result = "Patch rejected; no repository changes were applied."
+            if r.review_patch_path and r.review_patch_path.is_file():
+                r.review_patch_path.unlink()
+            r.human_in_loop = True
+            r.report = (r.report or "").rstrip() + f"\n\nReview decision: REJECTED by authenticated admin. Reason: {reason}"
+            controller.emit(
+                run_id,
+                "review_decision",
+                "REPORT",
+                actor="human",
+                data={
+                    "action": "reject",
+                    "status": "REJECTED",
+                    "reason": reason,
+                    "by": r.review_by,
+                    "at": now,
+                    "human_in_loop": True,
+                },
+                policy_decision="BLOCK",
+            )
+        else:
+            if not r.review_target or not r.review_patch_path or not r.review_branch:
+                raise HTTPException(status_code=409, detail="Review patch metadata is incomplete.")
+
+            from backend.policy import PolicyDecision, PolicyFirewall
+
+            firewall = PolicyFirewall()
+            branch_decision = firewall.evaluate("create_branch", {"branch_name": r.review_branch})
+            external_decision = firewall.evaluate("push_branch", {"branch_name": r.review_branch})
+            if branch_decision.decision != PolicyDecision.ALLOW or external_decision.decision == PolicyDecision.BLOCK:
+                raise HTTPException(status_code=403, detail="Policy Firewall blocked the requested review branch.")
+
+            try:
+                result = await asyncio.to_thread(
+                    apply_review_patch,
+                    r.review_target,
+                    r.review_patch_path,
+                    run_id,
+                    r.review_allowed_dirs,
+                    os.getenv("GITHUB_TOKEN", "").strip() or None,
+                    _settings.base_dir / "scenarios" / "demo_remote",
+                )
+            except ReviewOperationError as exc:
+                controller.emit(
+                    run_id,
+                    "review_attempt_failed",
+                    "REPORT",
+                    actor="human",
+                    data={"action": "accept", "reason": str(exc)[:600], "human_in_loop": True},
+                    policy_decision="BLOCK",
+                )
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+            target = r.review_target.resolve()
+            if _demo_app_manager is not None and target == _demo_app_manager.live_dir:
+                healthy = await _demo_app_manager.restart()
+                status = (await _demo_app_manager.trigger_bad_request(1))[0] if healthy else 0
+                if status != 200:
+                    restored = await asyncio.to_thread(
+                        subprocess.run,
+                        ["git", "switch", str(result["base_branch"])],
+                        cwd=str(target),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    await _demo_app_manager.restart()
+                    detail = "Demo app redeploy did not pass the original request; the base branch was restored."
+                    if restored.returncode != 0:
+                        detail += " Base-branch restoration also failed."
+                    raise HTTPException(status_code=409, detail=detail)
+                result["message"] = f"{result['message']} Demo app restarted; the original request returned HTTP 200."
+            elif _connected_app.app_dir is not None and target == _connected_app.app_dir.resolve():
+                if _connected_app.runner is None:
+                    # Commit-only GitHub repo: no app process to restart. The
+                    # review branch/patch is the deliverable; push happens only
+                    # when a fine-scoped GITHUB_TOKEN is configured.
+                    result["message"] = (
+                        f"{result['message']} Commit-only repo: review branch created; "
+                        "no app process to restart."
+                    )
+                elif not await _connected_app.runner.start():
+                    restored = await asyncio.to_thread(
+                        subprocess.run,
+                        ["git", "switch", str(result["base_branch"])],
+                        cwd=str(target),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    detail = "Connected demo app did not pass its startup health check; the base branch was restored."
+                    if restored.returncode != 0:
+                        detail += " Base-branch restoration also failed."
+                    raise HTTPException(status_code=409, detail=detail)
+                else:
+                    result["message"] = f"{result['message']} Connected demo app restarted and passed its startup health check."
+
+            r.review_status = "ACCEPTED"
+            r.review_action = action
+            r.review_reason = ""
+            r.review_by = "authenticated admin"
+            r.review_at = now
+            r.review_branch = str(result["branch"])
+            r.review_commit = str(result["commit"])
+            r.review_result = str(result["message"])
+            r.human_in_loop = True
+            r.report = (
+                (r.report or "").rstrip()
+                + f"\n\nReview decision: ACCEPTED by authenticated admin.\n"
+                + f"Branch: {r.review_branch}  Commit: {r.review_commit}\n{r.review_result}"
+            )
+            controller.emit(
+                run_id,
+                "policy_decision",
+                "REPORT",
+                actor="human",
+                data={
+                    "action": "push_branch",
+                    "decision": "ALLOW",
+                    "reason": "Authenticated operator explicitly accepted the scoped repair branch.",
+                    "branch": r.review_branch,
+                    "required_decision": external_decision.decision.value,
+                    "human_in_loop": True,
+                },
+                policy_decision="ALLOW",
+            )
+            controller.emit(
+                run_id,
+                "review_decision",
+                "REPORT",
+                actor="human",
+                data={
+                    "action": "accept",
+                    "status": "ACCEPTED",
+                    "branch": r.review_branch,
+                    "commit": r.review_commit,
+                    "result": r.review_result,
+                    "by": r.review_by,
+                    "at": now,
+                    "human_in_loop": True,
+                },
+                policy_decision="ALLOW",
+            )
+
+        return {
+            "run_id": run_id,
+            "status": r.review_status,
+            "branch": r.review_branch,
+            "commit": r.review_commit,
+            "result": r.review_result,
+            "by": r.review_by,
+            "at": r.review_at,
+        }
 
 
 # ── SSE Events ──────────────────────────────────────────────────────
@@ -262,7 +500,17 @@ async def live_app_trigger():
         started = await manager.start(wait=True)
         if not started:
             raise HTTPException(status_code=503, detail=f"Live demo app failed to start: {manager.last_start_error}")
-    statuses = await manager.trigger_bad_request(3)
+    watcher = _log_watcher
+    if watcher is not None:
+        watcher.suppress_errors()
+    try:
+        statuses = await manager.trigger_bad_request(3)
+    finally:
+        if watcher is not None:
+            try:
+                await watcher.poll_once()
+            finally:
+                watcher.resume_errors()
     return {
         "url": manager.base_url,
         "statuses": statuses,
@@ -306,8 +554,6 @@ async def inject_scenario(name: str):
     live_result: dict[str, Any] | None = None
     source_dir: Path | None = None
     live = False
-    persist_fix = False
-    app_manager = None
 
     if scenario_name == "s1":
         # Real Connected App Mode: send actual HTTP requests to the running
@@ -334,8 +580,6 @@ async def inject_scenario(name: str):
             }
             source_dir = _settings.live_app_dir
             live = True
-            persist_fix = True
-            app_manager = manager
             raw_text = (
                 "Real HTTP 500 from the live demo app. "
                 f"POST /payments/ without 'description' returned {statuses}. "
@@ -377,9 +621,7 @@ async def inject_scenario(name: str):
             raw_text,
             source_dir=source_dir,
             live=live,
-            app_manager=app_manager,
             repro_test=DEFAULT_REPRO if scenario_name == "s1" else None,
-            persist_fix=persist_fix,
         )
     )
     return {
@@ -780,6 +1022,10 @@ async def update_tool_config(req: ToolSettingsRequest):
 # ── Tier A Watch Mode (External Repo) ───────────────────────────────
 _IGNORED_REPO_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", "dist", "build", "site-packages"}
 _active_repo_watcher: dict[str, Any] = {"watcher": None, "task": None, "repo_path": "", "test_command": "pytest", "status": "DISCONNECTED"}
+_REPO_WATCH_SANDBOX_BLOCKED = (
+    "Repo Watch is EXPERIMENTAL and disabled: repository tests are not yet run in an isolated "
+    "Docker sandbox with network access disabled."
+)
 
 
 def _detect_repo_profile(repo_path: Path, configured_writable: list[str] | None = None) -> dict[str, Any]:
@@ -873,11 +1119,54 @@ async def _start_repo_watch(repo_path: Path, test_command: str) -> dict[str, Any
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(
-            repo_cfg.repo_path,
-            dest,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", "*.pyc", ".venv", "venv", "node_modules"),
+        if not (repo_cfg.repo_path / ".git").exists():
+            managed.status = "ESCALATED"
+            managed.stop_reason = "ESCALATED"
+            managed.report = "Review workspace could not be created: watched repository has no Git metadata."
+            controller.emit(run_id, "stop", "REPORT", actor="repo_watcher", data={"reason": "ESCALATED", "detail": managed.report})
+            return run_id
+
+        try:
+            clone_result = await asyncio.to_thread(
+                subprocess.run,
+                ["git", "clone", "--shared", str(repo_cfg.repo_path), str(dest)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            managed.status = "ESCALATED"
+            managed.stop_reason = "ESCALATED"
+            managed.report = "Review workspace could not be created: Git clone timed out after 60 seconds."
+            controller.emit(run_id, "stop", "REPORT", actor="repo_watcher", data={"reason": "ESCALATED", "detail": managed.report})
+            return run_id
+        if clone_result.returncode != 0:
+            detail = (clone_result.stderr or clone_result.stdout or "Git clone failed").strip()[:500]
+            managed.status = "ESCALATED"
+            managed.stop_reason = "ESCALATED"
+            managed.report = f"Review workspace could not be created: {detail}"
+            controller.emit(run_id, "stop", "REPORT", actor="repo_watcher", data={"reason": "ESCALATED", "detail": managed.report})
+            return run_id
+
+        source_remote = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "remote", "get-url", "origin"],
+            cwd=str(repo_cfg.repo_path),
+            capture_output=True,
+            text=True,
+            timeout=15,
         )
+        remote_url = source_remote.stdout.strip() if source_remote.returncode == 0 else ""
+        parsed_remote = urlparse(remote_url) if remote_url else None
+        if parsed_remote and parsed_remote.scheme == "https" and (parsed_remote.hostname or "").lower() == "github.com" and not parsed_remote.username and not parsed_remote.password:
+            await asyncio.to_thread(
+                subprocess.run,
+                ["git", "remote", "set-url", "origin", remote_url],
+                cwd=str(dest),
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
         profile = _detect_repo_profile(repo_cfg.repo_path, repo_cfg.writable_dirs)
         managed.task = asyncio.create_task(
             execute_run_async(
@@ -887,7 +1176,6 @@ async def _start_repo_watch(repo_path: Path, test_command: str) -> dict[str, Any
                 failure_output,
                 source_dir=repo_cfg.repo_path,
                 live=False,
-                persist_fix=True,
                 persist_dest=dest,
                 repo_profile=profile,
             )
@@ -918,8 +1206,19 @@ async def get_watch_status():
 
 @router.post("/repos/watch", dependencies=[Depends(require_admin_token)])
 async def connect_repo_watch(req: WatchRepoRequest):
-    """Connect Tier A local repository Watch Mode (read-only source, copy-on-fix)."""
-    return await _start_repo_watch(Path(req.repo_path), req.test_command)
+    """Local Repo Watch is superseded by Connected App Mode.
+
+    Connected App Mode clones the repo into the sandbox volume, builds its
+    Python environment, and runs pytest in a network-isolated Docker container.
+    Use POST /api/app/connect or POST /api/repos/connect instead.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Local Repo Watch is disabled in this build. Use POST /api/app/connect "
+            "(or POST /api/repos/connect) so tests run in the isolated Docker sandbox."
+        ),
+    )
 
 
 # ── Tier B: connect a public GitHub repo by URL ─────────────────────
@@ -935,72 +1234,35 @@ class ConnectRepoRequest(BaseModel):
 
 @router.post("/repos/connect", dependencies=[Depends(require_admin_token)])
 async def connect_github_repo(req: ConnectRepoRequest):
-    """Clone a public GitHub repo (no token) and optionally start watch mode.
+    """Connect a public GitHub repo and start commit polling.
 
-    Safety: only https://github.com/owner/repo is accepted; credentials, SSH,
-    file URLs, non-GitHub hosts, submodules, oversized repos and symlinks are
-    rejected. The clone is shallow and never pushed to.
+    The repo is shallow-cloned into the sandbox volume, its Python environment
+    is built in Docker, pytest runs in a network-isolated container, and every
+    new commit is polled with `git ls-remote`. A failing commit starts the same
+    bounded fix loop used by the bundled demo.
+
+    Safety: only public https://github.com/<owner>/<repo> is accepted; no
+    credentials, SSH, file URLs, non-GitHub hosts, submodules or symlinks. The
+    original repository is never modified. Verified fixes remain review
+    patches until an authenticated operator accepts them.
     """
-    match = _GITHUB_URL.match(req.url.strip())
-    if not match:
+    _connected_app.settings = _settings
+    status = await _connected_app.connect(req.url.strip())
+    if status["stage"] == "ERROR":
         raise HTTPException(
             status_code=400,
-            detail="Only public https://github.com/<owner>/<repo> URLs are supported (no credentials, SSH, or other hosts).",
+            detail=f"{status.get('stop_reason') or 'UNSUPPORTED_REPO'}: {status.get('error') or 'connect failed'}",
         )
-    owner, repo = match.group(1), match.group(2)
-    if repo in {".", ".."} or owner in {".", ".."}:
-        raise HTTPException(status_code=400, detail="Invalid repository name")
-
-    dest = _settings.base_dir / "runtime" / "repos" / f"{owner}-{repo}"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        shutil.rmtree(dest)
-
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo"}
-    try:
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", req.url.strip(), str(dest)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=408, detail="git clone timed out after 180s")
-    if proc.returncode != 0:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"Clone failed: {(proc.stderr or proc.stdout).strip()[:600]}")
-
-    files, size = _repo_file_stats(dest)
-    if files > _MAX_REPO_FILES or size > _MAX_REPO_BYTES:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise HTTPException(
-            status_code=413,
-            detail=f"Repository too large ({files} files, {size // 1024 // 1024} MB); limits are {_MAX_REPO_FILES} files / 60 MB.",
-        )
-    symlinks = [str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_symlink()]
-    if symlinks:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"Repository contains symlinks, which are not supported: {symlinks[:5]}")
-
-    profile = _detect_repo_profile(dest)
-    has_tests = (dest / "tests").is_dir() or (dest / "test").is_dir() or (dest / "pytest.ini").exists() or (dest / "pyproject.toml").exists()
-    result: dict[str, Any] = {
-        "status": "READY" if has_tests else "UNSUPPORTED_REPO",
-        "repo": f"{owner}/{repo}",
-        "repo_path": str(dest),
-        "profile": profile,
-        "files": files,
-        "size_mb": round(size / 1024 / 1024, 2),
+    return {
+        "status": status["stage"],
+        "repo": status["source"],
+        "repo_path": str(_connected_app.app_dir) if _connected_app.app_dir else "",
+        "mode": status["mode"],
+        "test_status": status["test_status"],
+        "sandbox_strength": status["sandbox_strength"],
+        "profile": status["profile"],
+        "watch": status,
     }
-    if not has_tests:
-        result["reason"] = "No pytest tests/ (or pytest config) found. AegisOps only fixes Python/pytest repositories."
-        return result
-
-    if req.watch:
-        result["watch"] = await _start_repo_watch(dest, "pytest")
-    return result
 
 
 # ── Task Console (Structured Operator Commands) ─────────────────────
@@ -1120,7 +1382,6 @@ _connected_app = ConnectedAppManager(controller=controller, settings=_settings)
 
 class ConnectAppRequest(BaseModel):
     source: str = "scenarios/demo_site"
-    auto_deploy: bool = True
 
 
 @router.get("/app/status")
@@ -1133,10 +1394,16 @@ async def get_app_status():
 async def connect_app(req: ConnectAppRequest):
     """Clone/copy repo, build Python env, start app on 127.0.0.1:8081, and watch Flow A + B."""
     _connected_app.settings = _settings
-    status = await _connected_app.connect(req.source, auto_deploy=req.auto_deploy)
+    status = await _connected_app.connect(req.source)
     if status["stage"] == "ERROR":
         raise HTTPException(status_code=400, detail=f"{status['stop_reason']}: {status['error']}")
     return status
+
+
+@router.post("/app/check", dependencies=[Depends(require_admin_token)])
+async def check_connected_app():
+    """Force one remote commit poll (same path as the background poller)."""
+    return await _connected_app.check_now()
 
 
 @router.post("/app/stop", dependencies=[Depends(require_admin_token)])

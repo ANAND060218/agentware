@@ -8,6 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api import routes
 from backend.main import app
 from backend.monitoring.watcher import LogWatcher
 
@@ -56,6 +57,27 @@ class TestLogWatcher:
         assert len(triggered) == 1
         assert "ERROR e3" in triggered[0]
 
+    @pytest.mark.asyncio
+    async def test_suppressed_scenario_errors_do_not_trigger_duplicate_run(self, tmp_path):
+        log_file = tmp_path / "payments.log"
+        log_file.write_text("", encoding="utf-8")
+        triggered: list[str] = []
+
+        async def on_spike(snippet: str) -> str:
+            triggered.append(snippet)
+            return "run_auto"
+
+        watcher = LogWatcher(log_path=log_file, error_threshold=3, on_spike=on_spike)
+        await watcher.poll_once()
+        watcher.suppress_errors()
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write("ERROR scenario 1\nERROR scenario 2\nERROR scenario 3\n")
+        await watcher.poll_once()
+        watcher.resume_errors()
+
+        assert triggered == []
+        assert watcher.process_new_lines(["ERROR genuine 1", "ERROR genuine 2", "ERROR genuine 3"]) is not None
+
 
 class TestPRCITriggerAndScenarios:
     """Tests for simulated PR/CI trigger and fault injection endpoints."""
@@ -87,3 +109,24 @@ class TestPRCITriggerAndScenarios:
         pol = client.get("/api/policy")
         assert pol.status_code == 200
         assert len(pol.json()["rules"]) == 6
+
+    def test_local_repo_watch_points_to_connected_app_mode(self):
+        client = TestClient(app)
+        headers = {"X-Admin-Token": routes._settings.admin_token}
+
+        local_watch = client.post(
+            "/api/repos/watch",
+            headers=headers,
+            json={"repo_path": ".", "test_command": "pytest"},
+        )
+        bad_github = client.post(
+            "/api/repos/connect",
+            headers=headers,
+            json={"url": "https://gitlab.com/example/repo", "watch": True},
+        )
+
+        assert local_watch.status_code == 503
+        assert "isolated Docker sandbox" in local_watch.json()["detail"]
+        # Non-GitHub URLs are rejected before any clone or test execution.
+        assert bad_github.status_code == 400
+        assert "github.com" in bad_github.json()["detail"]

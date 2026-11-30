@@ -64,6 +64,19 @@ class ManagedRun:
     tokens: int = 0
     usd: float = 0.0
     confidence: float = 0.0
+    model: str = ""
+    review_status: str | None = None
+    review_action: str | None = None
+    review_reason: str | None = None
+    review_by: str | None = None
+    review_at: float | None = None
+    review_branch: str | None = None
+    review_commit: str | None = None
+    review_result: str | None = None
+    review_patch_path: Path | None = None
+    review_target: Path | None = None
+    review_allowed_dirs: set[str] = field(default_factory=set)
+    review_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending_approval: dict[str, Any] | None = None
     approval_event: asyncio.Event = field(default_factory=asyncio.Event)
     approval_decision: bool | None = None

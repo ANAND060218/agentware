@@ -13,5 +13,5 @@ test('mission-control-diff-tests-empty-state', async ({ page }) => {
   });
   await page.goto('http://127.0.0.1:5173');
   await page.getByRole('button', { name: 'Diff & Tests' }).click();
-  await expect(page.getByText('No code patches recorded yet.')).toBeVisible();
+  await expect(page.getByText('No code patch recorded for this run.')).toBeVisible();
 });

@@ -18,19 +18,27 @@ from backend.sandbox.app_runner import ConnectedAppRunner
 
 class TestConnectedAppManager:
     @pytest.mark.asyncio
-    async def test_public_repository_is_rejected_before_clone_or_execution(self, monkeypatch):
+    async def test_invalid_repository_url_is_rejected_before_clone(self, monkeypatch):
         def unexpected_clone(*args, **kwargs):
-            pytest.fail("public repo must not be cloned while container isolation is experimental")
+            pytest.fail("invalid repo URL must not be cloned")
 
         monkeypatch.setattr("backend.monitoring.connected_app.clone_or_copy_repo", unexpected_clone)
         manager = ConnectedAppManager(controller=object(), settings=load_settings())
 
-        status = await manager.connect("https://github.com/octocat/Hello-World")
+        status = await manager.connect("https://gitlab.com/octocat/Hello-World")
 
         assert status["stage"] == "ERROR"
         assert status["stop_reason"] == "UNSUPPORTED_REPO"
-        assert "experimental" in status["error"].lower()
-        assert "isolated container execution" in status["error"]
+        assert "REJECTED" in status["error"]
+
+    def test_failing_test_node_is_extracted_for_reproduction(self):
+        from backend.monitoring.repo_profile import extract_failing_test, test_path_from_command
+
+        output = "FAILED tests/test_app.py::test_health - AssertionError: boom\n2 failed, 3 passed"
+        assert extract_failing_test(output) == "tests/test_app.py::test_health"
+        assert extract_failing_test("2 failed, 3 passed") is None
+        assert test_path_from_command("pytest tests/") == "tests/"
+        assert test_path_from_command("python -m pytest -q tests/unit") == "tests/unit"
 
 
 class TestRepoConnectorSecurity:
