@@ -47,3 +47,16 @@ docker-compose.override.yml
 # === Misc ===
 *.log
 !demo-service/logs/*.log
+
+# === Deployment ===
+ec2-deploy-commands.sh
+deploy-ec2.sh
+
+# === Frontend build artifacts ===
+frontend/.tsupgrader/
+
+# === Trace review patches ===
+traces/review-patches/
+
+# === Runtime traces (keep .gitkeep) ===
+traces/*.jsonl
