@@ -11,7 +11,7 @@ import pytest
 from backend.llm.protocol import JSONActionProtocol, AgentAction, ActionType, ParseError
 from backend.llm.cost import CostTracker
 from backend.llm.cassette import CassetteManager, RecordingLLMClient, ReplayCassetteMissError
-from backend.llm.client import LLMResponse, Message
+from backend.llm.client import LLMResponse, Message, BaseLLMClient
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -283,3 +283,81 @@ class TestCassetteManager:
 
         with pytest.raises(ReplayCassetteMissError, match="No provider inference request was sent"):
             await client.chat([Message(role="user", content="missing replay fixture")])
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Canonicalization
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestCanonicalization:
+    """Tests for deterministic hash computation across different environments."""
+
+    def test_same_hash_from_different_folders(self):
+        """Canonicalization should produce same hash regardless of workspace path."""
+        # Simulate prompts from different clone paths
+        prompt1 = "Error in /home/user/agentware/src/payments.py at 2024-01-15T10:30:00"
+        prompt2 = "Error in /tmp/clone/src/payments.py at 2024-01-20T14:45:30"
+        
+        msg1 = Message(role="user", content=prompt1)
+        msg2 = Message(role="user", content=prompt2)
+        
+        hash1 = BaseLLMClient.compute_prompt_hash([msg1], temperature=0.0)
+        hash2 = BaseLLMClient.compute_prompt_hash([msg2], temperature=0.0)
+        
+        # After canonicalization, these should produce the same hash
+        assert hash1 == hash2, f"Hashes should match after canonicalization: {hash1} vs {hash2}"
+
+    def test_run_id_stripping(self):
+        """Run IDs should be canonicalized."""
+        prompt1 = "Processing run_abcd1234 for incident"
+        prompt2 = "Processing run_efab5678 for incident"
+        
+        msg1 = Message(role="user", content=prompt1)
+        msg2 = Message(role="user", content=prompt2)
+        
+        hash1 = BaseLLMClient.compute_prompt_hash([msg1], temperature=0.0)
+        hash2 = BaseLLMClient.compute_prompt_hash([msg2], temperature=0.0)
+        
+        # Note: run_id regex requires exactly 8 hex chars after run_
+        # These prompts have 8 hex chars, so they should match
+        assert hash1 == hash2, f"Run IDs should be canonicalized to run_<ID>: {hash1} vs {hash2}"
+
+    def test_timestamp_stripping(self):
+        """Timestamps should be canonicalized."""
+        prompt1 = "Error at 2024-01-15T10:30:00.123456"
+        prompt2 = "Error at 2024-06-20T14:45:30.987654"
+        
+        msg1 = Message(role="user", content=prompt1)
+        msg2 = Message(role="user", content=prompt2)
+        
+        hash1 = BaseLLMClient.compute_prompt_hash([msg1], temperature=0.0)
+        hash2 = BaseLLMClient.compute_prompt_hash([msg2], temperature=0.0)
+        
+        assert hash1 == hash2, "Timestamps should be canonicalized to <TIMESTAMP>"
+
+    def test_pytest_duration_stripping(self):
+        """Pytest durations should be canonicalized."""
+        prompt1 = "Test passed in 0.12s"
+        prompt2 = "Test passed in 1.45s"
+        
+        msg1 = Message(role="user", content=prompt1)
+        msg2 = Message(role="user", content=prompt2)
+        
+        hash1 = BaseLLMClient.compute_prompt_hash([msg1], temperature=0.0)
+        hash2 = BaseLLMClient.compute_prompt_hash([msg2], temperature=0.0)
+        
+        assert hash1 == hash2, "Pytest durations should be canonicalized to <TIME>s"
+
+    def test_port_stripping(self):
+        """Port numbers should be canonicalized."""
+        prompt1 = "Connecting to http://127.0.0.1:8081/api"
+        prompt2 = "Connecting to http://127.0.0.1:9000/api"
+        
+        msg1 = Message(role="user", content=prompt1)
+        msg2 = Message(role="user", content=prompt2)
+        
+        hash1 = BaseLLMClient.compute_prompt_hash([msg1], temperature=0.0)
+        hash2 = BaseLLMClient.compute_prompt_hash([msg2], temperature=0.0)
+        
+        assert hash1 == hash2, "Port numbers should be canonicalized to :<PORT>"

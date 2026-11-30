@@ -57,11 +57,26 @@ class BaseLLMClient(abc.ABC):
 
     @staticmethod
     def canonicalize_text(text: str) -> str:
-        """Strip non-deterministic run IDs, timestamps, temp paths, and test timings."""
+        """Strip non-deterministic run IDs, timestamps, temp paths, test timings, and environment-specific data."""
+        # Run IDs
         text = re.sub(r"run_[0-9a-f]{8}", "run_<ID>", text)
+        # ISO timestamps
         text = re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?", "<TIMESTAMP>", text)
+        # Temp workspace paths
         text = re.sub(r"(?:/tmp/|C:\\\\?Users\\\\?[^\\s]+\\\\?Temp\\\\?)aegis_ws_[^/\\\s]+", "<WORKSPACE>", text)
+        # Pytest durations
         text = re.sub(r"in \d+\.\d+s\b", "in <TIME>s", text)
+        # HTTP status codes in incident summaries (e.g., "returned [500, 200]")
+        text = re.sub(r"returned \[\d+(?:, \d+)*\]", "returned [<STATUS>]", text)
+        # Port numbers (e.g., :8081, :8000)
+        text = re.sub(r":\d{4,5}\b", ":<PORT>", text)
+        # Absolute paths in tracebacks (e.g., "/app/src/payments.py" or "C:\\Users\\...")
+        text = re.sub(r"(?:/[^/\s]+)+/src/", "<PATH>/src/", text)
+        text = re.sub(r"(?:/[^/\s]+)+/tests/", "<PATH>/tests/", text)
+        # Container names/IDs
+        text = re.sub(r"\b[a-f0-9]{12,16}\b", "<CONTAINER>", text)
+        # IP addresses
+        text = re.sub(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "<IP>", text)
         return text
 
     @staticmethod

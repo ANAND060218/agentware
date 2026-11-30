@@ -157,12 +157,24 @@ async def _quarantine(
     managed: ManagedRun,
     controller: RunController,
     raw_input: str,
+    llm_client: BaseLLMClient | None = None,
 ) -> tuple[QuarantineFindings, list[dict[str, str]], str]:
+    """Quarantine step: analyze untrusted input and extract sanitized findings.
+    
+    In REPLAY mode, pass the cassette-enabled llm_client to replay recorded quarantine responses.
+    """
     artifact = UntrustedArtifact(source=managed.scenario, text=raw_input)
     regex_hits = scan_suspicious_patterns(raw_input)
     findings: QuarantineFindings | None = None
 
-    if settings.mode == "LIVE":
+    # Use provided client (REPLAY with cassettes) or create new client (LIVE)
+    if llm_client is not None:
+        # REPLAY mode: use the cassette-enabled client
+        try:
+            findings = await QuarantineExtractor(llm_client).extract(artifact)
+        except Exception as exc:
+            logger.warning("Quarantine replay failed, using safe fallback: %s", exc)
+    elif settings.mode == "LIVE":
         q_cfg = settings.quarantine_llm
         api_key = q_cfg.api_key or settings.planner_llm.api_key
         if api_key and not api_key.startswith("sk-your-"):
@@ -234,8 +246,34 @@ async def execute_run_async(
     managed.model = settings.planner_llm.model
     workspace_root: Path | None = None
     try:
+        # Create LLM client first (needed for quarantine in REPLAY mode)
+        has_key = bool(settings.planner_llm.api_key and not settings.planner_llm.api_key.startswith("sk-your-"))
+        if settings.mode == "REPLAY":
+            managed.mode = "REPLAY"
+            cassette_files = [p for p in settings.cassettes_dir.glob("*.json")]
+            if not cassette_files:
+                raise RuntimeError(
+                    "REPLAY mode requested, but cassettes/ has no recorded live runs. "
+                    "Set AEGIS_MODE=LIVE and LLM_API_KEY in .env to run with a real model."
+                )
+            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="REPLAY")
+            llm_client: BaseLLMClient = RecordingLLMClient(ReplayOnlyClient(settings.planner_llm.model), cassette_mgr)
+        elif has_key:
+            raw_client = create_client(
+                settings.planner_llm.provider,
+                settings.planner_llm.base_url,
+                settings.planner_llm.api_key,
+                settings.planner_llm.model,
+            )
+            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="LIVE")
+            llm_client = RecordingLLMClient(raw_client, cassette_mgr)
+        else:
+            raise RuntimeError(
+                "LIVE mode requires a valid LLM_API_KEY in .env (or set AEGIS_MODE=REPLAY to replay recorded cassettes)."
+            )
+
         controller.emit(run_id, "phase_change", "INVESTIGATE", actor="quarantine", data={"from": "DETECT", "to": "INVESTIGATE"})
-        findings, regex_hits, planner_summary = await _quarantine(settings, managed, controller, raw_input)
+        findings, regex_hits, planner_summary = await _quarantine(settings, managed, controller, raw_input, llm_client)
 
         source_dir = Path(source_dir or settings.demo_service_dir).resolve()
         if not source_dir.exists():
@@ -300,32 +338,7 @@ async def execute_run_async(
             disabled_tools=settings.disabled_tools,
         )
 
-        # Choose LLM client (LIVE requires API key; REPLAY serves ONLY recorded cassettes)
-        has_key = bool(settings.planner_llm.api_key and not settings.planner_llm.api_key.startswith("sk-your-"))
-        if settings.mode == "REPLAY":
-            managed.mode = "REPLAY"
-            cassette_files = [p for p in settings.cassettes_dir.glob("*.json")]
-            if not cassette_files:
-                raise RuntimeError(
-                    "REPLAY mode requested, but cassettes/ has no recorded live runs. "
-                    "Set AEGIS_MODE=LIVE and LLM_API_KEY in .env to run with a real model."
-                )
-            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="REPLAY")
-            llm_client: BaseLLMClient = RecordingLLMClient(ReplayOnlyClient(settings.planner_llm.model), cassette_mgr)
-        elif has_key:
-            raw_client = create_client(
-                settings.planner_llm.provider,
-                settings.planner_llm.base_url,
-                settings.planner_llm.api_key,
-                settings.planner_llm.model,
-            )
-            cassette_mgr = CassetteManager(settings.cassettes_dir, mode="LIVE")
-            llm_client = RecordingLLMClient(raw_client, cassette_mgr)
-        else:
-            raise RuntimeError(
-                "LIVE mode requires a valid LLM_API_KEY in .env (or set AEGIS_MODE=REPLAY to replay recorded cassettes)."
-            )
-
+        # LLM client already created at start of function (for quarantine replay)
         cost_tracker = CostTracker(settings.base_dir / "models.yaml")
         canary = settings.demo_service_dir / ".env.canary"
         egress = EgressScanner([canary] if canary.exists() else [])
